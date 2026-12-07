@@ -86,7 +86,7 @@ takes a new build only when it switches to the release that contains it
 
 `smartroom-release` (recipe `smartroom/pkgbuilds/smartroom-release`) is the Studio and Mini update
 and rollback tool built on aura's trial boot (`aura-try`); see `docs/smartroom-release.md` in
-ludagoo/smartroomcontrollerfirmware, installed as its README. Its source and unit tests live
+smartroomtesting/smartroomcontrollerfirmware, installed as its README. Its source and unit tests live
 canonically in that repository (`overlay/`, `test/smartroom-release/`); this fork carries only the
 recipe, which builds the package from a pinned firmware commit, and
 `smartroom/test/smartroom-release-recipe-test.sh`, which checks that recipe and that no copy of the
@@ -105,7 +105,7 @@ It also holds the root invariant, `smartroom-release check-root` (2026-11-24): t
   automatic rollback with no person. It rides only on `smartroom/edge`, because `aura`
   (the enrolled first stage and its `aura-try` marker) exists only on the edge line.
 - **How to rebuild it reproducibly.** It is a Python script plus data files, `arch=any`, built
-  from ludagoo/smartroomcontrollerfirmware at one commit by ludagoo/omarchy-mac-installer
+  from smartroomtesting/smartroomcontrollerfirmware at one commit by smartroomtesting/omarchy-mac-installer
   `smartroom/build-packages` (`smartroom-release` is in its package list), which sets
   `SMARTROOM_FIRMWARE_COMMIT` (`_commit`), `SMARTROOM_FIRMWARE_DATE` (`pkgver`, the commit date)
   and optionally `SMARTROOM_FIRMWARE_REPO` (default the GitHub repository). `prepare()` refuses a

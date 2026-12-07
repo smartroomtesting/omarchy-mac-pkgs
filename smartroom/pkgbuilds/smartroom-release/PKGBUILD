@@ -2,18 +2,18 @@
 # trial (aura-try on Studio; Limine one-shot + iTCO/softdog on Mini). Keep it only
 # if the room proves healthy; otherwise the previous release boots by itself.
 # Also: migrate an old Mini install onto the release system. Source and tests live
-# in ludagoo/smartroomcontrollerfirmware (overlay/, test/smartroom-release/).
+# in smartroomtesting/smartroomcontrollerfirmware (overlay/, test/smartroom-release/).
 pkgname=smartroom-release
 pkgver=${SMARTROOM_FIRMWARE_DATE:?set by smartroom/build-packages}
 pkgrel=1
 pkgdesc='Trial-boot update and automatic rollback for Studio and Intel Mini rooms'
 arch=('any')
-url='https://github.com/ludagoo/smartroomcontrollerfirmware'
+url='https://github.com/smartroomtesting/smartroomcontrollerfirmware'
 license=('MIT')
 makedepends=('git')
 depends=('python' 'btrfs-progs' 'zstd' 'gnupg' 'curl' 'systemd' 'iproute2' 'util-linux' 'sudo')
 checkdepends=('tar' 'sudo')
-_repo=${SMARTROOM_FIRMWARE_REPO:-https://github.com/ludagoo/smartroomcontrollerfirmware.git}
+_repo=${SMARTROOM_FIRMWARE_REPO:-https://github.com/smartroomtesting/smartroomcontrollerfirmware.git}
 _commit=${SMARTROOM_FIRMWARE_COMMIT:?set by smartroom/build-packages}
 source=("smartroomcontroller-firmware::git+${_repo}#commit=${_commit}")
 sha256sums=('SKIP')
