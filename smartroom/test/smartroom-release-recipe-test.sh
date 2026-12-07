@@ -1,5 +1,5 @@
 #!/bin/bash
-# smartroom-release builds from a pinned ludagoo/smartroomcontrollerfirmware commit;
+# smartroom-release builds from a pinned smartroomtesting/smartroomcontrollerfirmware commit;
 # this fork carries only the recipe. Sources the PKGBUILD against a staged firmware
 # checkout and runs prepare, check and package. Offline, no makepkg.
 set -euo pipefail
@@ -57,8 +57,8 @@ parse() {
 (
   parse
   [[ $pkgver == "20261129" ]] || fail "pkgver is $pkgver, not SMARTROOM_FIRMWARE_DATE"
-  [[ $url == "https://github.com/ludagoo/smartroomcontrollerfirmware" ]] || fail "url is $url"
-  [[ ${source[0]} == "smartroomcontroller-firmware::git+https://github.com/ludagoo/smartroomcontrollerfirmware.git#commit=$commit" ]] ||
+  [[ $url == "https://github.com/smartroomtesting/smartroomcontrollerfirmware" ]] || fail "url is $url"
+  [[ ${source[0]} == "smartroomcontroller-firmware::git+https://github.com/smartroomtesting/smartroomcontrollerfirmware.git#commit=$commit" ]] ||
     fail "default source is ${source[0]}"
 )
 (
