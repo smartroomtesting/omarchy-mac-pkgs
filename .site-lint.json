@@ -1,0 +1,5 @@
+{
+  "comment": "This repo's site-lint settings: roots to scan and allow-globs (each with a reason). The patterns are an install's own names and are not kept here: SITE_LINT_PATTERNS=<file> names them. Without it the lint says so and passes.",
+  "roots": ["."],
+  "allow": []
+}

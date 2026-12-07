@@ -1,0 +1,9 @@
+#!/bin/bash
+# Reject AI trailers. Signed-off-by is allowed when a project requires it.
+set -euo pipefail
+file=${1:?commit message file}
+if grep -E -i -q '(^|[[:space:]])(Co-Authored-By|Assisted-by|Signed-off-by-AI|Generated-by):' "$file"; then
+  echo "commit-msg: refusing an AI trailer" >&2
+  exit 1
+fi
+exit 0

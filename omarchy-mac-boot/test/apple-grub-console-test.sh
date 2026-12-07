@@ -24,6 +24,8 @@ done
 chmod +x "$test_tmp/bin"/*
 export PATH="$test_tmp/bin:$ROOT/bin:$PATH" TEST_CALLS="$test_tmp/calls"
 export OMARCHY_GRUB_DEFAULT="$test_tmp/grub" OMARCHY_GRUB_CONSOLE_PENDING="$test_tmp/state/pending"
+# A build runner can be a headless room. These cases are the non-headless path.
+export OMARCHY_MAC_HEADLESS_MARKER="$test_tmp/headless"
 export OMARCHY_MKINITCPIO_CONF_DIR="$test_tmp/mkinitcpio.conf.d" OMARCHY_MKINITCPIO_PRESET_DIR="$test_tmp/presets"
 export OMARCHY_MKINITCPIO_KERNEL=linux-asahi
 # No host device tree, systemd or kernel parameters: the M4 cases write their own.
@@ -124,6 +126,21 @@ MKINITCPIO_CONF="$test_tmp/missing.conf" run
 grep -Fxq 'GRUB_CMDLINE_LINUX="zswap.enabled=0 rootflags=x-systemd.device-timeout=0"' "$test_tmp/grub" ||
   fail "an unreadable configuration keeps the wait, as every image boots systemd" "$(cat "$test_tmp/grub")"
 pass "the initramfs kind comes from the preset, mkinitcpio.conf and its drop-ins in mkinitcpio's order"
+
+# panic=10 is a word of GRUB_CMDLINE_LINUX_DEFAULT. This leaf rewrites
+# GRUB_CMDLINE_LINUX (the device wait) and the video backend, not that line.
+printf '%s\n' \
+  'GRUB_VIDEO_BACKEND="efi_gop"' \
+  'GRUB_CMDLINE_LINUX="zswap.enabled=0 rootfstype=btrfs rootflags=x-systemd.device-timeout=0"' \
+  'GRUB_CMDLINE_LINUX_DEFAULT="quiet splash loglevel=0 systemd.show_status=false rd.udev.log_level=0 vt.global_cursor_default=0 plymouth.ignore-serial-consoles panic=10"' \
+  >"$test_tmp/grub"
+: >"$TEST_CALLS"
+run
+grep -Fxq 'GRUB_CMDLINE_LINUX_DEFAULT="quiet splash loglevel=0 systemd.show_status=false rd.udev.log_level=0 vt.global_cursor_default=0 plymouth.ignore-serial-consoles panic=10"' "$test_tmp/grub" ||
+  fail "panic=10 stays on GRUB_CMDLINE_LINUX_DEFAULT" "$(cat "$test_tmp/grub")"
+grep -Fxq 'GRUB_CMDLINE_LINUX="zswap.enabled=0 rootfstype=btrfs rootflags=x-systemd.device-timeout=0"' "$test_tmp/grub" ||
+  fail "a command line that already waits is left as the image wrote it" "$(cat "$test_tmp/grub")"
+pass "panic=10 on the default command line survives the console leaf"
 
 # The M4 Macs' native display: both switches, only where the running kernel has them.
 display='apple_dart.j713_dcp=1 apple_dart.j713_display=1'
