@@ -12,9 +12,9 @@ carry below, the edge boot packages, and `smartroom-release`. The older
 `omarchy-apple-silicon-boot-check` already accepts `aura` as the bootloader
 for `linux-aurora` (it refuses a root that has both `aura` and
 `m1n1-aurora`). No change to that check was required. The edge image installs
-`aura` from `smartroom/pkgbuilds/aura` (ludagoo/aura `ave/t6021-fw`: aura
+`aura` from `smartroom/pkgbuilds/aura` (smartroomtesting/aura `ave/t6021-fw`: aura
 main plus the hand-off of both t6021 encoders' firmware) and `linux-aurora`
-7.3 from `smartroom/pkgbuilds/linux-aurora` (ludagoo/linux
+7.3 from `smartroom/pkgbuilds/linux-aurora` (smartroomtesting/linux
 `smartroom/edge-kernel-3`: the Aurora encoder stack of `ave/t6021-j475c` on
 aurora-silicon `integration/aurora`, J475c auxiliary DMA blocks left
 disabled, plus the J475c SMC sensor tree from `smc/j475c-sensors`, the
@@ -28,7 +28,8 @@ for the maintained build, re-sync, upstream PR tracking, and release-pinning
 process for every carried package.
 The kernel is not the omarchy-pkgs#3025 pin `4454eda`: cherry-picking the
 encoder commits onto that tip conflicted in the ave driver, so the package
-builds the ludagoo tree, which has those commits and, in its base, the
+builds our fork (smartroomtesting/linux, forked from ludagoo/linux on
+2026-12-07 with the same commits), which has those commits and, in its base, the
 AQC113 own-address filter, and does not have the pin's M3/Neo carry.
 
 The 7.3 kernel's GPU driver is named `aurora`. The published edge
@@ -49,8 +50,8 @@ PKGBUILD.
 
 | Package | Source we build | Why not the channel's | Drop when |
 | --- | --- | --- | --- |
-| `linux-aurora` 7.3 | ludagoo/linux `smartroom/edge-kernel-3` `7149d1ac` (`smartroom/pkgbuilds/linux-aurora`) | The edge channel is still 7.2.11; the t6021 encoder stack, the J475c SMC sensor tree, the apple-ave usage counter, and the J475c `dcpext2`/`dcpext3` three-display wiring are not upstream | Omarchy's edge channel publishes 7.3 (edgeB2) with the encoder stack, and our sensor, counter, and display patches are upstream or dropped |
-| `aura` | ludagoo/aura `13fb8688` (`smartroom/pkgbuilds/aura`) | The channel ships m1n1-aurora, not aura, and not the t6021 encoder firmware hand-off | Omarchy publishes aura as the Mac boot loader with the t6021 hand-off |
+| `linux-aurora` 7.3 | smartroomtesting/linux `smartroom/edge-kernel-3` `7149d1ac` (`smartroom/pkgbuilds/linux-aurora`) | The edge channel is still 7.2.11; the t6021 encoder stack, the J475c SMC sensor tree, the apple-ave usage counter, and the J475c `dcpext2`/`dcpext3` three-display wiring are not upstream | Omarchy's edge channel publishes 7.3 (edgeB2) with the encoder stack, and our sensor, counter, and display patches are upstream or dropped |
+| `aura` | smartroomtesting/aura `13fb8688` (`smartroom/pkgbuilds/aura`) | The channel ships m1n1-aurora, not aura, and not the t6021 encoder firmware hand-off | Omarchy publishes aura as the Mac boot loader with the t6021 hand-off |
 | `mesa-aurora`, `vulkan-aurora` | omacom/mesa `carry/edgeB-7.3` `23791c134af` (`smartroom/pkgbuilds/mesa-aurora`, the omarchy-pkgs#3025 recipe unchanged) | The published edge Mesa opens only `asahi`; the 7.3 kernel's GPU is `aurora`, so Hyprland cannot start | The edge channel publishes that Mesa or a newer one |
 | `chromium-smartroom` 158 | Arch Linux ARM's chromium PKGBUILD plus `sr-0001`..`sr-0016` (`smartroom/pkgbuilds/chromium-smartroom`; `BUILT` names the package the image pins) | Omarchy's Chromium has no direct V4L2 decode and encode for AVD and AVE | Omarchy's Chromium carries V4L2 decode and encode for AVD/AVE (the `sr-0001`..`sr-0007` changes are prepared for Chromium main) |
 | `v4l2loopback-aurora` | Upstream v4l2loopback `v0.15.4` against our `linux-aurora-headers` (`smartroom/pkgbuilds/v4l2loopback-aurora`) | A prebuilt module for exactly our kernel (the room's network camera, `/dev/video30`); the channel has none for it | Never as a patch; rebuilt with every `linux-aurora` build |

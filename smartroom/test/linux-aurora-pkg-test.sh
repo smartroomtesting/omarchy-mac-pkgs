@@ -18,8 +18,8 @@ fail() { echo "FAIL linux-aurora-pkg: $*" >&2; exit 1; }
   [[ $_auroraver == 7.3.0 ]] || fail "unexpected _auroraver: $_auroraver"
   [[ $_aurorarel =~ ^0sredge[0-9]+$ ]] || fail "unexpected _aurorarel: $_aurorarel"
   [[ $pkgver == "${_auroraver}.aurora${_aurorarel}" ]] || fail "pkgver mismatch: $pkgver"
-  [[ ${source[*]} == *"https://github.com/ludagoo/linux.git#commit=${_commit}"* ]] ||
-    fail "source does not pin ludagoo/linux commit $_commit"
+  [[ ${source[*]} == *"https://github.com/smartroomtesting/linux.git#commit=${_commit}"* ]] ||
+    fail "source does not pin smartroomtesting/linux commit $_commit"
   grep -Fq "$_commit" "$carry" || fail "CARRY.md does not name $_commit"
   grep -Fq "${pkgver}-${pkgrel}" "$carry" || fail "CARRY.md does not name ${pkgver}-${pkgrel}"
 
