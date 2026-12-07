@@ -1,0 +1,1229 @@
+#!/bin/bash
+# Run a Mac image's lifecycle scenarios in KVM guests.
+#
+# The image is what the Apple Silicon image producer (omacom/omarchy-mac-installer
+# image-builder) writes and the installer app puts on a Mac: an ESP tree with
+# m1n1, Limine and the Omarchy UKI, boot.img (ext4) and root.img (btrfs). Each
+# scenario assembles them into one GPT disk and boots it with the command line
+# of the first Limine kernel entry on that disk's ESP, as the Mac would.
+#
+# The Aurora kernel has no PL011 console, generic PCI host or ACPI, so it cannot
+# run on QEMU's virt machine. The guest boots a generic Arch Linux ARM kernel
+# instead, with an initramfs built inside the image's own root from its own
+# mkinitcpio configuration: the units under test are the image's, the kernel is
+# not. The guest's device tree carries an Apple root compatible, so the image's
+# Apple gates take their Apple paths. Owner setup runs on the serial console
+# instead of tty1, the only change to the image's own behaviour. m1n1, U-Boot,
+# Limine itself and the Apple hardware are qualified on a real Mac.
+#
+#   tools/acceptance/mac-image/run --image DIR [--scenario NAME]...
+#   tools/acceptance/mac-image/run --list
+#
+# Evidence goes to ~/vm-evidence/mac-image-<run-id>/ (run.txt, serial logs,
+# guest logs, SHA256SUMS).
+
+set -euo pipefail
+
+acceptance=$(cd "$(dirname "$0")/.." && pwd)
+image_dir=""
+payload=""
+lane=""
+keep=0
+list=0
+requested=()
+run_id=${OMARCHY_VM_RUN_ID:-$(date -u +%Y%m%dT%H%M%SZ)-$$}
+state=${OMARCHY_VM_IMAGE_STATE_DIR:-$HOME/vm-mac-image}
+evidence_root=${OMARCHY_VM_EVIDENCE_DIR:-$HOME/vm-evidence}
+alarm_mirror=${OMARCHY_VM_ALARM_MIRROR:-'https://downloads.aicodelabs.com.au/mirror/alarm/20260906/$repo/os/$arch'}
+signing_key=${OMARCHY_VM_IMAGE_KEY_FILE:-$acceptance/keys/omarchy-arm-repository.asc}
+# The Mac boots through U-Boot's UEFI, and the image's boot tooling only builds
+# a UKI under UEFI, so the guest boots through QEMU's edk2 firmware: Arch
+# Linux's edk2-aarch64 from the permanent archive, pinned by digest.
+uefi_url=${OMARCHY_VM_UEFI_URL:-https://archive.archlinux.org/packages/e/edk2-aarch64/edk2-aarch64-202608-1-any.pkg.tar.zst}
+uefi_sha256=${OMARCHY_VM_UEFI_SHA256:-07651fafa99d4569ce59a1c1653eb83a4bb02112abeb1656e1354c0fd5b6aa69}
+vm_memory_mb=${OMARCHY_VM_MEMORY_MB:-8192}
+vm_cpus=${OMARCHY_VM_CPUS:-8}
+boot_timeout=${OMARCHY_VM_IMAGE_BOOT_TIMEOUT:-900}
+update_timeout=${OMARCHY_VM_IMAGE_UPDATE_TIMEOUT:-3600}
+disk_gib=${OMARCHY_VM_IMAGE_DISK_GIB:-35}
+first_boot_offline=""
+[[ ${OMARCHY_VM_FIRST_BOOT_OFFLINE:-} != 1 ]] || first_boot_offline=1
+ESP_UUID=4F4D-5801
+BOOT_UUID=4f4d5801-424f-4f54-8000-000000000001
+ROOT_UUID=4f4d5801-524f-4f54-8000-000000000001
+apple_compatible=(apple,j314s apple,t6000 apple,arm-platform)
+apple_model="Apple MacBook Pro (14-inch, M1 Pro, 2021)"
+owner_user=owner
+
+scenarios=(first-boot conversion second-boot password-change update snapshot-restore factory-reset)
+declare -A about=(
+  [first-boot]="plain install (encrypt=0): first boot runs every deferred hardware step, owner setup, console login; Plymouth theme, /.snapshots, default sink"
+  [conversion]="encrypted install: LUKS2 conversion in the initrd, first boot, owner setup re-keys to the owner password alone"
+  [second-boot]="the re-keyed disk boots Limine's command line: a wrong password is refused, the owner's unlocks"
+  [password-change]="omarchy-drive-password moves the disk to a new password; the next boot unlocks with it and the login password stays"
+  [update]="omarchy update -y on the re-keyed disk: packages upgrade, boot files verify, the updated disk boots (needs update-verify, omacom/omarchy-mac#543)"
+  [snapshot-restore]="omarchy-snapshot create adds a Limine entry that boots the snapshot; omarchy-snapshot restore puts it back (needs the snapshot boot check, ticket 36)"
+  [factory-reset]="omarchy-system-factory-reset wipes the owner, /etc drift and the old keys; owner setup runs again (needs reset-prepare, ticket 34)"
+)
+
+while (($#)); do
+  case "$1" in
+    --image) (($# >= 2)) || { echo "--image needs a directory" >&2; exit 1; }; image_dir=$2; shift ;;
+    --payload) (($# >= 2)) || { echo "--payload needs a zip" >&2; exit 1; }; payload=$2; shift ;;
+    --lane) (($# >= 2)) || { echo "--lane needs edge, rc or stable" >&2; exit 1; }; lane=$2; shift ;;
+    --scenario) (($# >= 2)) || { echo "--scenario needs a name" >&2; exit 1; }; IFS=, read -ra names <<<"$2"; requested+=("${names[@]}"); shift ;;
+    --list) list=1 ;;
+    --keep) keep=1 ;;
+    *) echo "Unknown option: $1" >&2; exit 1 ;;
+  esac
+  shift
+done
+
+if ((list)); then
+  for name in "${scenarios[@]}"; do printf '%-17s %s\n' "$name" "${about[$name]}"; done
+  printf '%-17s %s\n' fresh-install "first-boot, conversion and second-boot (the default)" all "every scenario"
+  exit 0
+fi
+
+((${#requested[@]})) || requested=(fresh-install)
+declare -A selected=()
+for name in "${requested[@]}"; do
+  case $name in
+    fresh-install) selected[first-boot]=1 selected[conversion]=1 selected[second-boot]=1 ;;
+    all) for s in "${scenarios[@]}"; do selected[$s]=1; done ;;
+    *) [[ -n ${about[$name]:-} ]] || { echo "Unknown scenario: $name (see --list)" >&2; exit 1; }; selected[$name]=1 ;;
+  esac
+done
+
+[[ -n $image_dir || -n $payload ]] || { echo "give --image DIR or --payload ZIP" >&2; exit 1; }
+[[ -z $image_dir || -z $payload ]] || { echo "--image and --payload are exclusive" >&2; exit 1; }
+[[ -z $image_dir || -z $lane ]] || { echo "--lane is read from IMAGE with --image" >&2; exit 1; }
+[[ $run_id =~ ^[A-Za-z0-9][A-Za-z0-9_.-]{0,63}$ ]] || { echo "OMARCHY_VM_RUN_ID must be 1-64 letters, digits, dots, dashes or underscores" >&2; exit 1; }
+[[ $vm_cpus =~ ^[1-9][0-9]*$ && $vm_memory_mb =~ ^[1-9][0-9]*$ && $boot_timeout =~ ^[1-9][0-9]*$ && $disk_gib =~ ^[1-9][0-9]*$ &&
+  $update_timeout =~ ^[1-9][0-9]*$ ]] || {
+  echo "OMARCHY_VM_CPUS, OMARCHY_VM_MEMORY_MB, OMARCHY_VM_IMAGE_BOOT_TIMEOUT, OMARCHY_VM_IMAGE_UPDATE_TIMEOUT and OMARCHY_VM_IMAGE_DISK_GIB must be positive integers" >&2
+  exit 1
+}
+[[ $uefi_url == https://* && $uefi_sha256 =~ ^[0-9a-f]{64}$ ]] || { echo "OMARCHY_VM_UEFI_URL must be https and OMARCHY_VM_UEFI_SHA256 a sha256" >&2; exit 1; }
+[[ $alarm_mirror == https://* && $alarm_mirror == *'$repo'* && $alarm_mirror == *'$arch'* ]] || {
+  echo 'OMARCHY_VM_ALARM_MIRROR must be an https URL containing $repo and $arch' >&2
+  exit 1
+}
+
+evidence_dir=""
+checks_failed=0
+record() { echo "$*"; [[ -z $evidence_dir ]] || echo "$*" >>"$evidence_dir/run.txt"; }
+fail() { record "not ok - $*" >&2; exit 1; }
+# A failed check that later scenarios do not depend on: the run goes on and fails at the end.
+not_ok() { record "not ok - $*"; checks_failed=1; }
+ok() { record "ok - $*"; }
+skip() { record "skip - $*"; }
+say() { echo "==> $*"; }
+
+[[ $(uname -m) == aarch64 ]] || fail "this harness boots aarch64 guests on an aarch64 KVM host"
+[[ -r /dev/kvm ]] || fail "/dev/kvm is not readable"
+for tool in qemu-system-aarch64 fdtput socat sgdisk mkfs.vfat losetup btrfs cryptsetup bsdtar sha256sum gpg curl awk sed \
+    mount umount chroot lsinitcpio python3 base64 truncate stat dd cp blkid tee realpath udevadm mcopy mmd; do
+  command -v "$tool" >/dev/null || fail "missing tool: $tool"
+done
+sudo -n true 2>/dev/null || fail "passwordless sudo is required (losetup, cryptsetup, mounts, chroot)"
+[[ -z $image_dir || -f $signing_key ]] || fail "signing key $signing_key is missing"
+[[ -z $payload ]] || payload=$(realpath -m -- "$payload")
+
+# A failed run's directory is kept and a passing one's deleted, so evidence
+# must never live beneath the state directory.
+state_real=$(realpath -m -- "$state")
+evidence_root=$(realpath -m -- "$evidence_root")
+[[ $evidence_root != "$state_real" && $evidence_root != "$state_real"/* ]] ||
+  fail "the evidence directory $evidence_root is inside the state directory $state_real"
+work=$state_real/runs/$run_id
+mkdir -p "$work" "$evidence_root/mac-image-$run_id"
+evidence_dir=$evidence_root/mac-image-$run_id
+: >"$evidence_dir/run.txt"
+serial_sock=$work/serial.sock
+((${#serial_sock} < 100)) || fail "the run directory $work is too long for a socket path"
+loops=()
+mounts=()
+mappers=()
+qemu_pid=""
+udev_rule=""
+secrets=()
+
+cleanup() {
+  local status=$? i f secret
+  [[ -z $qemu_pid ]] || { kill "$qemu_pid" 2>/dev/null || true; wait "$qemu_pid" 2>/dev/null || true; }
+  for ((i = ${#mounts[@]} - 1; i >= 0; i--)); do
+    sudo -n umount -R "${mounts[$i]}" 2>/dev/null || sudo -n umount "${mounts[$i]}" 2>/dev/null || true
+  done
+  for ((i = ${#mappers[@]} - 1; i >= 0; i--)); do
+    sudo -n cryptsetup close "${mappers[$i]}" 2>/dev/null || true
+  done
+  for f in "${loops[@]+"${loops[@]}"}"; do
+    sudo -n losetup -d "$f" 2>/dev/null || true
+  done
+  if [[ -n $udev_rule ]]; then
+    sudo -n rm -f "$udev_rule" && sudo -n udevadm control --reload 2>/dev/null || true
+  fi
+  # The guest is disposable, but its passwords stay out of evidence.
+  for secret in "${secrets[@]+"${secrets[@]}"}"; do
+    for f in "$evidence_dir"/*; do
+      [[ -f $f ]] && sed -i "s/$secret/<redacted>/g" "$f"
+    done
+  done
+  (cd "$evidence_dir" && find . -maxdepth 1 -type f ! -name SHA256SUMS -printf '%P\n' | sort | xargs -r sha256sum >SHA256SUMS) || true
+  if ((status == 0 && keep == 0)); then
+    sudo -n rm -rf "$work"
+  else
+    echo "run directory kept: $work" >&2
+  fi
+  echo "evidence in $evidence_dir" >&2
+}
+trap cleanup EXIT
+trap 'exit 130' INT
+trap 'exit 143' TERM
+
+# A desktop automounter would mount the run's loop and mapper devices, and ask
+# the Mac's owner for a password to do it.
+hide_devices_from_udisks() {
+  udev_rule=/run/udev/rules.d/60-omarchy-vm-mac-image-$$.rules
+  printf '%s\n' 'SUBSYSTEM=="block", KERNEL=="loop*", ENV{UDISKS_IGNORE}="1"' \
+    'SUBSYSTEM=="block", ENV{DM_NAME}=="omarchy-vm-*", ENV{UDISKS_IGNORE}="1"' |
+    sudo -n install -D -m 0644 /dev/stdin "$udev_rule" && sudo -n udevadm control --reload ||
+    fail "could not hide the run's loop devices from udisks"
+}
+
+sha256() { sha256sum "$1" | awk '{ print $1 }'; }
+field() { sed -n "s/^$1=//p" "$2"; }
+
+# ── the image ────────────────────────────────────────────────────────────────
+image_file=""
+image_signature=unsigned
+
+verify_image_dir() {
+  local f name size digest line
+  image_dir=$(realpath -- "$image_dir")
+  for f in IMAGE PROVENANCE INSPECTION installer_data.json; do
+    [[ -f $image_dir/$f ]] || fail "$image_dir has no $f"
+  done
+  image_file=$image_dir/IMAGE
+  [[ $(field format "$image_file") == 2 ]] || fail "IMAGE is not format=2 (the image producer's)"
+  [[ $(field platform "$image_file") == apple-silicon ]] || fail "IMAGE is not an apple-silicon image"
+  lane=$(field lane "$image_file")
+  [[ $lane == edge || $lane == rc || $lane == stable ]] || fail "IMAGE names no lane"
+  if [[ -f $image_dir/IMAGE.sig ]]; then
+    local home=$work/gnupg-image
+    mkdir -p -m 700 "$home"
+    gpg --batch --homedir "$home" --import "$signing_key" 2>/dev/null
+    gpg --batch --homedir "$home" --verify "$image_dir/IMAGE.sig" "$image_file" 2>/dev/null ||
+      fail "IMAGE.sig does not verify with $signing_key"
+    image_signature="signed by the repository key"
+  fi
+  line=$(field payload "$image_dir/PROVENANCE")
+  IFS='|' read -r name size digest <<<"$line"
+  [[ $name =~ ^omarchy-[0-9]{4}\.[0-9]{2}\.[0-9]{2}-aarch64-apple-silicon-mac-$lane-os-package\.zip$ && $size =~ ^[1-9][0-9]*$ && $digest =~ ^[0-9a-f]{64}$ ]] ||
+    fail "PROVENANCE names no $lane Mac image payload"
+  payload=$image_dir/$name
+  [[ -f $payload ]] || fail "$image_dir lacks $name"
+  [[ $(stat -c %s "$payload") == "$size" ]] || fail "$name is $(stat -c %s "$payload") bytes, PROVENANCE says $size"
+  [[ $(sha256 "$payload") == "$digest" ]] || fail "$name does not match the PROVENANCE digest"
+  [[ $(field inspection_sha256 "$image_dir/PROVENANCE") == "$(sha256 "$image_dir/INSPECTION")" ]] || fail "INSPECTION does not match PROVENANCE"
+  [[ $(field installer_data_sha256 "$image_dir/PROVENANCE") == "$(sha256 "$image_dir/installer_data.json")" ]] ||
+    fail "installer_data.json does not match PROVENANCE"
+  [[ $(field input_digest "$image_file") =~ ^[0-9a-f]{64}$ && $(field input_digest "$image_file") == "$(field inputs_sha256 "$image_dir/PROVENANCE")" ]] ||
+    fail "IMAGE and PROVENANCE name different inputs"
+  [[ ! -f $image_dir/inputs || $(sha256 "$image_dir/inputs") == "$(field input_digest "$image_file")" ]] || fail "inputs does not match IMAGE"
+  python3 - "$image_dir/INSPECTION" <<'PY' || fail "INSPECTION did not pass"
+import json, sys
+d = json.load(open(sys.argv[1]))
+sys.exit(0 if d.get("kind") == "apple-image-inspection" and d.get("result") == "passed" and not d.get("failed_checks") else 1)
+PY
+  {
+    echo "image_dir=$image_dir"
+    echo "image_signature=$image_signature"
+    echo "payload=$name|$size|$digest"
+    for f in candidate_set candidate_source_commit builder_commit package_set_sha256 input_digest; do
+      echo "$f=$(field "$f" "$image_file")"
+    done
+  } >>"$evidence_dir/run.txt"
+  ok "$(field candidate_set "$image_file"): IMAGE ($image_signature), PROVENANCE and a passed INSPECTION agree; $name matches ($size bytes)"
+}
+
+# IMAGE digests every payload member; PROVENANCE signs nothing, so the unpacked
+# members are held to IMAGE.
+verify_members() {
+  local line path digest count=0
+  while IFS= read -r line; do
+    IFS='|' read -r path digest <<<"$line"
+    [[ $path == boot.img || $path == root.img || $path == omarchy-volume.icns || $path == esp/* ]] || fail "IMAGE names an unexpected member $path"
+    [[ -f $work/payload/$path ]] || fail "payload lacks $path, which IMAGE names"
+    [[ $(sha256 "$work/payload/$path") == "$digest" ]] || fail "$path does not match IMAGE"
+    count=$((count + 1))
+  done < <(field image_sha256 "$image_file")
+  ((count >= 4)) || fail "IMAGE digests fewer than four members"
+  ok "every member IMAGE names matches its digest ($count members)"
+}
+
+unpack_payload() {
+  [[ -f $payload ]] || fail "payload $payload is missing"
+  if [[ -z $lane ]]; then
+    [[ ${payload##*/} =~ -mac-(edge|rc|stable)-os-package\.zip$ ]] && lane=${BASH_REMATCH[1]} || fail "--lane is needed for $payload"
+  fi
+  say "unpacking ${payload##*/} (lane $lane)"
+  mkdir -p "$work/payload"
+  (cd "$work/payload" && bsdtar -xf "$payload") || fail "could not unpack the payload"
+  for f in esp/EFI/BOOT/BOOTAA64.EFI esp/m1n1/boot.bin esp/limine.conf boot.img root.img; do
+    [[ -f $work/payload/$f ]] || fail "payload lacks $f"
+  done
+  [[ $(sudo -n blkid -c /dev/null -o value -s UUID "$work/payload/boot.img") == "$BOOT_UUID" ]] || fail "boot.img UUID"
+  [[ $(sudo -n blkid -c /dev/null -o value -s UUID "$work/payload/root.img") == "$ROOT_UUID" ]] || fail "root.img UUID"
+  [[ -n $image_file ]] || echo "payload_sha256=$(sha256 "$payload") (unverified)" >>"$evidence_dir/run.txt"
+  ok "payload unpacked: ESP tree with Limine, boot.img ($BOOT_UUID), root.img ($ROOT_UUID)"
+  [[ -z $image_file ]] || verify_members
+}
+
+# ── loop devices, mappers and mounts ─────────────────────────────────────────
+# Sets ATTACHED; a command substitution would lose the bookkeeping.
+attach() {
+  ATTACHED=$(sudo -n losetup -f --show "$@") || fail "losetup $*"
+  loops+=("$ATTACHED")
+}
+
+detach_last() {
+  ((${#loops[@]})) || return 0
+  sudo -n losetup -d "${loops[-1]}" || fail "losetup -d ${loops[-1]}"
+  unset 'loops[-1]'
+}
+
+mount_tracked() {
+  sudo -n mount "$@" || fail "mount $*"
+  mounts+=("${@: -1}")
+}
+
+umount_last() {
+  ((${#mounts[@]})) || return 0
+  sudo -n umount -R "${mounts[-1]}" 2>/dev/null || sudo -n umount "${mounts[-1]}" || fail "umount ${mounts[-1]}"
+  unset 'mounts[-1]'
+}
+
+# The ESP is FAT, written and read with mtools rather than mounted, so the host
+# kernel needs no FAT driver (CI runners' kernels may lack one). esp_read
+# copies a disk's whole ESP into a directory the checks then read.
+esp() { sudo -n env MTOOLS_SKIP_CHECK=1 "$@"; }
+esp_read() {
+  sudo -n rm -rf "$2" && mkdir -p "$2" || fail "esp_read: could not clear $2"
+  esp mcopy -s -n -i "$1" '::/*' "$2/" || fail "mcopy from the ESP on $1"
+}
+
+# Opens a LUKS partition with a passphrase file; sets OPENED to the mapper.
+open_luks() {
+  local name=omarchy-vm-$run_id-${#mappers[@]}
+  sudo -n cryptsetup open --key-file "$2" "$1" "$name" || fail "cryptsetup open $1"
+  mappers+=("$name")
+  OPENED=/dev/mapper/$name
+}
+
+close_last() {
+  ((${#mappers[@]})) || return 0
+  sudo -n cryptsetup close "${mappers[-1]}" || fail "cryptsetup close ${mappers[-1]}"
+  unset 'mappers[-1]'
+}
+
+# Sets SLOT to the slot a passphrase file opens, or empties it when no slot
+# takes the passphrase (exit 2). Any other error fails the run: it must not
+# read as a refusal. Not for a command substitution, where fail cannot stop it.
+luks_slot() {
+  local out status=0
+  SLOT=""
+  out=$(sudo -n cryptsetup open --test-passphrase --verbose --key-file "$2" "$1" 2>&1) || status=$?
+  case $status in
+    0) SLOT=$(sed -n 's/^Key slot \([0-9]*\) unlocked.*/\1/p' <<<"$out") ;;
+    2) ;;
+    *) fail "cryptsetup could not test a passphrase on $1 (exit $status): $out" ;;
+  esac
+}
+
+luks_slot_count() {
+  sudo -n cryptsetup luksDump "$1" | awk '/^  [0-9]+: luks2/ { n++ } END { print n + 0 }'
+}
+
+passphrase_file() {
+  local file=$work/$1.key
+  printf '%s' "$2" >"$file"
+  chmod 600 "$file"
+  echo "$file"
+}
+
+# The command line of the first kernel entry in a limine.conf: what Limine boots.
+limine_cmdline() {
+  sudo -n awk '/^[[:space:]]*\/\/[^\/]/ && !entry { entry = 1; next }
+    entry && /^[[:space:]]*cmdline:/ { sub(/^[[:space:]]*cmdline:[[:space:]]*/, ""); print; exit }' "$1"
+}
+
+# ── the generic kernel, the Apple device tree and the image's own initramfs ──
+declare -A image_ships=()
+
+build_generic_kernel() {
+  say "building the generic ALARM kernel and an initramfs from the image's mkinitcpio hooks"
+  mkdir -p "$work/generic" "$work/dl"
+  local db_url pkg
+  db_url=${alarm_mirror//\$repo/core}; db_url=${db_url//\$arch/aarch64}
+  curl --fail --location --silent --show-error --proto '=https' --tlsv1.2 --retry 3 -o "$work/dl/core.db" "$db_url/core.db" ||
+    fail "could not fetch core.db from the snapshot"
+  pkg=$({ bsdtar -xOf "$work/dl/core.db" --include='linux-aarch64-[0-9]*/desc' 2>/dev/null || true; } |
+    awk '/%FILENAME%/ { getline; print; exit }')
+  [[ $pkg == linux-aarch64-*.pkg.tar.* ]] || fail "the snapshot's core.db lists no linux-aarch64"
+  curl --fail --location --silent --show-error --proto '=https' --tlsv1.2 --retry 3 -o "$work/dl/$pkg" "$db_url/$pkg" ||
+    fail "could not fetch $pkg"
+  curl --fail --location --silent --show-error --proto '=https' --tlsv1.2 --retry 3 -o "$work/dl/$pkg.sig" "$db_url/$pkg.sig" ||
+    fail "could not fetch $pkg.sig"
+  local home
+  home=$work/gnupg-alarm
+  mkdir -p -m 700 "$home"
+  # The snapshot's packages carry Arch Linux ARM's builder signature; the keyring
+  # package inside the image root holds the same keys.
+  local rootdev lower=$work/lower
+  attach -r "$work/payload/root.img"; rootdev=$ATTACHED
+  mkdir -p "$lower" "$work/merged" "$work/upper" "$work/overlay-work"
+  mount_tracked -o ro,subvol=@ "$rootdev" "$lower"
+  gpg --batch --homedir "$home" --import "$lower"/usr/share/pacman/keyrings/archlinuxarm.gpg 2>/dev/null ||
+    fail "the image root has no archlinuxarm keyring"
+  gpg --batch --homedir "$home" --trust-model always --verify "$work/dl/$pkg.sig" "$work/dl/$pkg" 2>/dev/null ||
+    fail "$pkg is not signed by an Arch Linux ARM key"
+  local path
+  for path in update:/usr/lib/omarchy/mac-boot/update-verify \
+      snapshot-restore:/etc/boot/hooks/pre.d/04-omarchy-mac-snapshot-check \
+      factory-reset:/usr/lib/omarchy/mac-boot/reset-prepare; do
+    ! sudo -n test -e "$lower${path#*:}" || image_ships[${path%%:*}]=${path#*:}
+  done
+  local image_kernel
+  image_kernel=$(ls "$lower/usr/lib/modules")
+  [[ $(wc -l <<<"$image_kernel") == 1 ]] || fail "the image root holds more than one kernel: $image_kernel"
+  # The overlay and the chroot's /dev, /proc and /sys live in a private mount
+  # namespace that ends with the build. Bound into the host's, they propagate
+  # into every service's namespace, where the host's unmount does not reach
+  # them, and the payload's loop device stays busy until a reboot.
+  local chroot_script='
+    bsdtar -xf /tmp/kernel.pkg.tar.xz -C / --exclude=.PKGINFO --exclude=.MTREE --exclude=.BUILDINFO --exclude=.INSTALL
+    ver=$(ls /usr/lib/modules | grep -vx "$1" | head -n 1)
+    [[ -n $ver ]] || { echo "no generic kernel version" >&2; exit 1; }
+    depmod "$ver"
+    mkinitcpio -k "$ver" -S autodetect -g /tmp/initramfs-generic.img >/tmp/mkinitcpio.log 2>&1 ||
+      { tail -n 30 /tmp/mkinitcpio.log >&2; exit 1; }
+    grep -q "Running build hook: \[omarchy-mac-encrypt\]" /tmp/mkinitcpio.log
+    grep -q "Running build hook: \[asahi\]" /tmp/mkinitcpio.log
+    cp /boot/Image /tmp/Image-generic
+    printf "%s\n" "$ver" >/tmp/generic.version
+  '
+  sudo -n unshare --mount --propagation private bash -euo pipefail -c '
+    work=$1 lower=$2 merged=$1/merged
+    mount -t overlay overlay -o "lowerdir=$lower,upperdir=$work/upper,workdir=$work/overlay-work" "$merged"
+    for d in dev proc sys; do mount --rbind "/$d" "$merged/$d"; done
+    mount -t tmpfs tmpfs "$merged/tmp"
+    cp "$work/dl/$3" "$merged/tmp/kernel.pkg.tar.xz"
+    chroot "$merged" bash -euo pipefail -c "$5" bash "$4"
+    cp "$merged/tmp/Image-generic" "$merged/tmp/initramfs-generic.img" "$merged/tmp/generic.version" "$merged/tmp/mkinitcpio.log" "$work/generic/"
+  ' bash "$work" "$lower" "$pkg" "$image_kernel" "$chroot_script" || fail "the generic initramfs did not build inside the image root"
+  sudo -n chown "$(id -u):$(id -g)" "$work/generic"/*
+  local hook_files
+  hook_files=$(lsinitcpio "$work/generic/initramfs-generic.img" | grep -c 'omarchy-mac-encrypt') || true
+  ((hook_files >= 3)) || fail "the generic initramfs carries no omarchy-mac-encrypt unit"
+  lsinitcpio "$work/generic/initramfs-generic.img" | grep -q 'keydev\\x2droot.mount.d' ||
+    fail "the generic initramfs lacks the sd-encrypt key-mount ordering drop-in"
+  lsinitcpio "$work/generic/initramfs-generic.img" | grep -F 'keydev-root-umount.service.d/omarchy-mac-encrypt.conf' >/dev/null ||
+    fail "the generic initramfs lacks the drop-in that unmounts the key device before switch-root"
+  cp "$work/generic/mkinitcpio.log" "$evidence_dir/"
+  while ((${#mounts[@]})); do umount_last; done
+  detach_last
+  ok "generic kernel $(cat "$work/generic/generic.version") + initramfs from the image's hooks (image kernel $image_kernel)"
+}
+
+fetch_uefi() {
+  curl --fail --location --silent --show-error --proto '=https' --tlsv1.2 --retry 3 -o "$work/dl/edk2.pkg.tar.zst" "$uefi_url" ||
+    fail "could not fetch ${uefi_url##*/}"
+  [[ $(sha256 "$work/dl/edk2.pkg.tar.zst") == "$uefi_sha256" ]] || fail "${uefi_url##*/} does not match its pinned digest"
+  bsdtar -xOf "$work/dl/edk2.pkg.tar.zst" usr/share/edk2/aarch64/QEMU_EFI.fd >"$work/generic/QEMU_EFI.fd" &&
+    [[ -s $work/generic/QEMU_EFI.fd ]] || fail "${uefi_url##*/} has no usr/share/edk2/aarch64/QEMU_EFI.fd"
+  echo "uefi_firmware=${uefi_url##*/}|$uefi_sha256" >>"$evidence_dir/run.txt"
+  ok "UEFI firmware ${uefi_url##*/} matches its pinned digest"
+}
+
+# QEMU's own virt device tree, with an Apple root compatible and model, so the
+# image's detectors see a Mac. Dumped with the guest's machine options; with
+# ACPI off, the firmware hands this tree to the kernel.
+# MSIs through a GICv2m, not an ITS. Nested on Apple silicon (Namespace's
+# Apple-backed Linux runners) the host's virtual GIC has no LPIs, so the LPIs
+# an emulated ITS raises never reach the guest and its xHCI and virtio devices
+# hang; QEMU's own HVF support leaves the ITS out with Apple's GIC too. A GICv2m
+# raises ordinary SPIs, works on every host, and keeps one interrupt per virtio
+# queue: small reads and writes ran 50-65% faster than with no MSI controller.
+machine=${OMARCHY_VM_MACHINE:-virt,accel=kvm,gic-version=3,msi=gicv2m,acpi=off}
+make_apple_dtb() {
+  qemu-system-aarch64 -M "$machine,dumpdtb=$work/apple.dtb" -cpu host -m "$vm_memory_mb" -smp "$vm_cpus" \
+    -display none >/dev/null 2>&1 || fail "could not dump QEMU's virt device tree"
+  fdtput -t s "$work/apple.dtb" / compatible "${apple_compatible[@]}" linux,dummy-virt &&
+    fdtput -t s "$work/apple.dtb" / model "$apple_model" || fail "could not give the device tree an Apple root compatible"
+  ok "guest device tree: ${apple_compatible[*]} over QEMU virt"
+}
+
+# ── the disk ─────────────────────────────────────────────────────────────────
+make_disk() {
+  local disk=$1 install_conf=${2:-}
+  say "assembling ${disk##*/}"
+  rm -f "$disk"
+  truncate -s "${disk_gib}G" "$disk"
+  sgdisk -o -n1:0:+500M -t1:ef00 -c1:EFI -n2:0:+2G -t2:8300 -c2:BOOT -n3:0:0 -t3:8300 -c3:ROOT "$disk" >/dev/null ||
+    fail "sgdisk"
+  local dev
+  attach -P "$disk"; dev=$ATTACHED
+  sudo -n mkfs.vfat -F 32 -i "${ESP_UUID/-/}" -n OMARCHY_EFI "${dev}p1" >/dev/null || fail "mkfs.vfat"
+  local entries
+  shopt -s nullglob; entries=("$work/payload/esp"/* "$work/payload/esp"/.[!.]*); shopt -u nullglob
+  esp mcopy -s -i "${dev}p1" "${entries[@]}" ::/ || fail "mcopy the payload's ESP tree onto ${dev}p1"
+  esp mdir -i "${dev}p1" ::/omarchy >/dev/null 2>&1 || esp mmd -i "${dev}p1" ::/omarchy || fail "mmd ::/omarchy"
+  if [[ -n $install_conf ]]; then
+    printf '%s' "$install_conf" >"$work/install.conf"
+    esp mcopy -i "${dev}p1" "$work/install.conf" ::/omarchy/install.conf || fail "mcopy install.conf onto the ESP"
+    rm -f "$work/install.conf"
+  fi
+  detach_last
+  # Straight into the disk file at each partition's offset: the loop device's
+  # extra page cache made this several times slower.
+  local part start
+  for part in 2:boot.img 3:root.img; do
+    start=$(sgdisk -i "${part%%:*}" "$disk" | sed -n 's/^First sector: \([0-9]*\).*/\1/p')
+    [[ $start =~ ^[0-9]+$ ]] || fail "sgdisk has no first sector for partition ${part%%:*}"
+    dd if="$work/payload/${part#*:}" of="$disk" bs=4M seek=$((start * 512)) oflag=seek_bytes conv=notrunc,sparse status=none ||
+      fail "dd ${part#*:}"
+  done
+}
+
+# A scenario's own copy of another's disk: a reflink where the host filesystem
+# has them, else a sparse copy.
+copy_disk() {
+  cp --reflink=auto --sparse=always "$1" "$2" || fail "could not copy ${1##*/}"
+}
+
+# Mounts a disk's ESP read-only and prints its Limine command line.
+disk_cmdline() {
+  local dev cmdline
+  attach -P -r "$1"; dev=$ATTACHED
+  esp_read "${dev}p1" "$work/esp-copy"
+  cmdline=$(limine_cmdline "$work/esp-copy/limine.conf")
+  detach_last
+  [[ $cmdline == *root=* ]] || fail "${1##*/}: the first Limine kernel entry has no root= command line"
+  DISK_CMDLINE=$cmdline
+}
+
+# ── the guest ────────────────────────────────────────────────────────────────
+# Owner setup asks on tty1; the guest has no display, so credential drop-ins
+# move it to the serial console, and the serial login waits for it.
+provision_dropin=$'[Service]\nTTYPath=/dev/ttyAMA0\nTTYRows=40\nTTYColumns=120\n'
+getty_dropin=$'[Unit]\nAfter=omarchy-provision-owner.service\n'
+vm_append="console=ttyAMA0,115200 loglevel=7 systemd.show_status=true systemd.journald.forward_to_console=1 plymouth.enable=0"
+vm_append+=" systemd.set_credential_binary=systemd.unit-dropin.omarchy-provision-owner.service:$(printf '%s' "$provision_dropin" | base64 -w0)"
+vm_append+=" systemd.set_credential_binary=systemd.unit-dropin.serial-getty@ttyAMA0.service:$(printf '%s' "$getty_dropin" | base64 -w0)"
+
+serial_log=""
+serial_pos=0
+serial_match=""
+
+# Boots a disk with the command line given; "offline" as the fourth argument
+# gives the guest no network device.
+boot_guest() {
+  local disk=$1 log=$2 cmdline=$3 net=(-netdev user,id=n0 -device virtio-net-pci,netdev=n0,romfile=)
+  [[ ${4:-} != offline ]] || net=(-nic none)
+  rm -f "$log" "$serial_sock"
+  echo "$cmdline" >"${log%.log}.cmdline"
+  qemu-system-aarch64 -M "$machine" -cpu host -m "$vm_memory_mb" -smp "$vm_cpus" \
+    -bios "$work/generic/QEMU_EFI.fd" -dtb "$work/apple.dtb" -kernel "$work/generic/Image-generic" -initrd "$work/generic/initramfs-generic.img" \
+    -append "$cmdline $vm_append" \
+    -drive "file=$disk,format=raw,if=none,id=d0,cache=writeback" -device virtio-blk-pci,drive=d0,romfile= \
+    "${net[@]}" \
+    -device virtio-rng-pci -device qemu-xhci -device usb-kbd \
+    -display none -monitor none \
+    -chardev "socket,id=ser0,path=$serial_sock,server=on,wait=off,logfile=$log" -serial chardev:ser0 &
+  qemu_pid=$!
+  serial_log=$log
+  serial_pos=0
+}
+
+# Waits for an extended regex in the serial log past the last match, and moves
+# past it; the text matched is left in serial_match. Returns 1 on timeout.
+serial_find() {
+  local pattern=$1 timeout=$2 waited=0 hit LC_ALL=C
+  while true; do
+    hit=$(tail -c +$((serial_pos + 1)) "$serial_log" 2>/dev/null | grep -a -b -o -E -m1 -- "$pattern" | head -n 1) || true
+    if [[ -n $hit ]]; then
+      serial_match=${hit#*:}
+      serial_pos=$((serial_pos + ${hit%%:*} + ${#serial_match}))
+      return 0
+    fi
+    kill -0 "$qemu_pid" 2>/dev/null || return 2
+    ((waited < timeout)) || return 1
+    sleep 2; waited=$((waited + 2))
+  done
+}
+
+serial_expect() {
+  local status=0
+  serial_find "$1" "${3:-$boot_timeout}" || status=$?
+  ((status != 2)) || fail "$2: the guest exited (see ${serial_log##*/})"
+  ((status == 0)) || fail "$2: not seen within ${3:-$boot_timeout}s (see ${serial_log##*/})"
+}
+
+# QEMU takes serial input only as fast as the guest drains the UART's 16-byte
+# FIFO, and drops what is still unread when the writer disconnects: the
+# connection stays open until the guest has read it all.
+serial_send() {
+  { printf '%s' "$1"; sleep 1; } | socat -u - "UNIX-CONNECT:$serial_sock" 2>/dev/null || fail "could not type on the guest's console"
+}
+
+serial_type() {
+  serial_send "$1"$'\r'
+}
+
+# Units fsync what they record, but ext4, vfat and btrfs keep the rest in the
+# page cache until writeback: give it time before the guest is stopped. On
+# btrfs a line appended to a log reaches the disk only after the dirty page
+# expires (30 s), is written back, and the next transaction commit (every 30 s)
+# records it, so 40 s lost the last lines of owner setup's log on image 2's
+# conversion. Stopping leaves journals to replay, so disks are attached
+# read-write and mounted read-only, which lets the kernel replay them.
+settle_guest() {
+  local waited=0
+  while ((waited < 75)); do
+    kill -0 "$qemu_pid" 2>/dev/null || fail "the guest exited while settling"
+    sleep 5; waited=$((waited + 5))
+  done
+}
+
+stop_guest() {
+  kill "$qemu_pid" 2>/dev/null || true
+  wait "$qemu_pid" 2>/dev/null || true
+  qemu_pid=""
+}
+
+# Answers owner setup the way an owner at the Mac would, keeping every default.
+owner_setup() {
+  local what=$1 setup_timeout=$((boot_timeout * 2))
+  serial_expect 'Press Return to Start Setup' "$what: owner setup greeter"
+  boot_writable "$what"
+  serial_send $'\r'
+  serial_expect 'Select keyboard layout' "$what: keyboard step" 120
+  serial_send $'\r'
+  serial_expect 'Username> ' "$what: username" 120
+  serial_type "$owner_user"
+  serial_expect 'Password> ' "$what: password" 60
+  serial_type "$owner_password"
+  serial_expect 'Confirm> ' "$what: password confirmation" 60
+  serial_type "$owner_password"
+  # Omarchy since omacom/omarchy#16288 asks for the git identity after first
+  # login instead; older images still ask for it here.
+  serial_expect 'Full name> |Hostname> ' "$what: owner setup prompt Full name> or Hostname> " 120
+  if [[ $serial_match == 'Full name> ' ]]; then
+    serial_send $'\r'
+    serial_expect 'Email address> ' "$what: owner setup prompt Email address> " 120
+    serial_send $'\r'
+    serial_expect 'Hostname> ' "$what: owner setup prompt Hostname> " 120
+  fi
+  serial_send $'\r'
+  local prompt
+  for prompt in 'Timezone' 'Does this look right\?'; do
+    serial_expect "$prompt" "$what: owner setup prompt $prompt" 120
+    serial_send $'\r'
+  done
+  serial_expect 'login: |Setup hit an error' "$what: owner setup finished and the console login" "$setup_timeout"
+  [[ $serial_match == 'login: ' ]] || fail "$what: owner setup hit an error (its log is in the guest's /var/log/omarchy-provision-owner.log)"
+  ! grep -aq 'recovery key' "$serial_log" || fail "$what: owner setup showed a disk recovery key"
+}
+
+# Logs the owner in on the serial console; returns 1 when the password is
+# refused. The shell's prompt is the owner's, so readiness is an echo whose
+# output differs from its typed line.
+console_login() {
+  local what=$1 password=$2 tries=0
+  serial_expect 'login: ' "$what: console login prompt"
+  serial_type "$owner_user"
+  serial_expect 'Password: ' "$what: console password prompt" 60
+  serial_type "$password"
+  local status
+  while true; do
+    status=0
+    serial_find '__ready_28__|Login incorrect' 15 || status=$?
+    ((status != 0)) || break
+    ((status != 2)) || fail "$what: the guest exited (see ${serial_log##*/})"
+    ((++tries < 8)) || fail "$what: no shell after logging in (see ${serial_log##*/})"
+    serial_type 'echo __ready_$((20+8))__'
+  done
+  [[ $serial_match == __ready_28__ ]]
+}
+
+# Runs a command in the console shell, answering prompts from a table of
+# "extended-regex=reply" pairs until it exits; sets guest_status, and
+# guest_output to what the console showed meanwhile. Each wait lasts up to
+# guest_wait seconds (600 unless the caller sets it).
+guest_run() {
+  local what=$1 command=$2 pattern='__exit_[0-9]+__' pair last="" start=$serial_pos wait=${guest_wait:-600}
+  shift 2
+  declare -A replies=()
+  for pair in "$@"; do
+    replies[${pair%%=*}]=${pair#*=}
+    pattern+="|${pair%%=*}"
+  done
+  serial_type "$command; echo __exit_\$?__"
+  while true; do
+    serial_expect "$pattern" "$what" "$wait"
+    if [[ $serial_match =~ ^__exit_([0-9]+)__$ ]]; then
+      guest_status=${BASH_REMATCH[1]}
+      guest_output=$(tail -c +$((start + 1)) "$serial_log" | head -c $((serial_pos - start)) | tr -d '\0') || true
+      return 0
+    fi
+    # A prompt redrawn after its answer is not asked again. sudo never redraws
+    # its prompt: each one is a new question.
+    [[ $serial_match != "$last" || $serial_match == "[sudo]"* ]] || continue
+    last=$serial_match
+    for pair in "${!replies[@]}"; do
+      if [[ $serial_match =~ ^($pair)$ ]]; then
+        serial_type "${replies[$pair]}"
+        break
+      fi
+    done
+  done
+}
+
+first_boot_finished() {
+  serial_expect 'Finished .*Omarchy first boot|First boot stopped: [^[:cntrl:]]*' "$1: first boot"
+  [[ $serial_match == Finished* ]] || fail "$1: $serial_match"
+}
+
+unlock_prompt() {
+  serial_expect 'passphrase for disk' "$1: the disk password prompt"
+}
+
+no_emergency() {
+  ! grep -aq "Emergency Mode\|Failed to start .*Encrypt the Omarchy Mac root\|Failed to mount /run/systemd/cryptsetup/keydev-root" "$serial_log" ||
+    fail "$1: emergency mode or a failed unlock (see ${serial_log##*/})"
+  boot_writable "$1"
+}
+
+# A Boot partition still mounted read-only from the initrd (the sd-encrypt key
+# device) brings /boot up read-only, and owner setup cannot rebuild the initramfs.
+boot_writable() {
+  ! grep -aq "/boot: WARNING: source write-protected" "$serial_log" ||
+    fail "$1: /boot came up read-only (see ${serial_log##*/})"
+}
+
+# ── checks on a stopped guest's disk ─────────────────────────────────────────
+# Mounts partition 3's root read-only (through LUKS when it is encrypted, with
+# the passphrase file given) at $work/mnt, and @log at $work/log.
+mount_root() {
+  local part=$1 key=${2:-} dev=$1
+  if [[ $(sudo -n blkid -c /dev/null -o value -s TYPE "$part") == crypto_LUKS ]]; then
+    open_luks "$part" "$key"; dev=$OPENED
+  fi
+  mkdir -p "$work/mnt" "$work/log"
+  mount_tracked -o ro,subvol=@ "$dev" "$work/mnt"
+  mount_tracked -o ro,subvol=@log "$dev" "$work/log"
+}
+
+umount_root() {
+  umount_last
+  umount_last
+  [[ $(sudo -n blkid -c /dev/null -o value -s TYPE "$1") != crypto_LUKS ]] || close_last
+}
+
+keep_guest_logs() {
+  local prefix=$1 log
+  for log in omarchy-mac-first-boot.log omarchy-provision-owner.log; do
+    ! sudo -n test -f "$work/log/$log" || sudo -n cat "$work/log/$log" >"$evidence_dir/$prefix-$log"
+  done
+}
+
+owner_state() {
+  local what=$1 root=$work/mnt st=$work/mnt/var/lib/omarchy/mac-first-boot
+  sudo -n test ! -e "$st/pending" || fail "$what: first boot left its pending marker"
+  sudo -n test ! -e "$st/last-error" || fail "$what: first boot failed: $(sudo -n cat "$st/last-error")"
+  sudo -n grep -q '^master=[0-9A-F]\{40\}$' "$st/keyring" || fail "$what: no per-Mac pacman master key recorded"
+  sudo -n test ! -e "$root/var/lib/omarchy/provisioning/pending" || fail "$what: owner setup left provisioning pending"
+  sudo -n grep -q "^$owner_user:" "$root/etc/passwd" || fail "$what: owner setup created no $owner_user account"
+  sudo -n grep -q 'first-boot setup complete' "$work/log/omarchy-provision-owner.log" || fail "$what: owner setup did not log its completion"
+}
+
+# The boot splash: the theme configured, and the theme in the UKI Limine boots.
+check_plymouth() {
+  local root=$work/mnt theme uki
+  theme=$(sudo -n awk -F= '/^\[Daemon\]/ { d = 1; next } /^\[/ { d = 0 } d && $1 == "Theme" { t = $2 } END { print t }' "$root/etc/plymouth/plymouthd.conf" 2>/dev/null) || true
+  [[ -n $theme ]] || theme=$(sudo -n awk -F= '$1 == "Theme" { t = $2 } END { print t }' "$root/usr/share/plymouth/plymouthd.defaults" 2>/dev/null) || true
+  if [[ $theme != omarchy ]]; then
+    not_ok "$1: the Plymouth theme is ${theme:-unset}, not omarchy"
+    return 0
+  fi
+  uki=$(sudo -n find "$work/esp/EFI/Linux" -maxdepth 1 -name 'omarchy_*.efi' ! -name '*fallback*' | head -n 1)
+  [[ -n $uki ]] || { not_ok "$1: no Omarchy UKI on the ESP to hold the splash"; return 0; }
+  sudo -n cat "$uki" >"$work/uki.efi"
+  python3 - "$work/uki.efi" "$work/uki-initrd.img" <<'PY' || { not_ok "$1: the UKI has no .initrd section"; return 0; }
+import struct, sys
+data = open(sys.argv[1], "rb").read()
+pe = struct.unpack_from("<I", data, 0x3C)[0]
+sections, optional = struct.unpack_from("<H", data, pe + 6)[0], struct.unpack_from("<H", data, pe + 20)[0]
+for i in range(sections):
+    name, vsize, _, rawsize, rawptr = struct.unpack_from("<8sIIII", data, pe + 24 + optional + 40 * i)
+    if name.rstrip(b"\0") == b".initrd":
+        open(sys.argv[2], "wb").write(data[rawptr:rawptr + min(vsize, rawsize)])
+        sys.exit(0)
+sys.exit(1)
+PY
+  if lsinitcpio "$work/uki-initrd.img" | grep -Eq '(^|/)usr/share/plymouth/themes/omarchy/'; then
+    ok "$1: the Plymouth theme is omarchy, in the configuration and in the UKI's initramfs"
+  else
+    not_ok "$1: the Plymouth theme is omarchy, but the UKI's initramfs does not carry it"
+  fi
+}
+
+check_snapshots() {
+  if sudo -n btrfs subvolume show "$work/mnt/.snapshots" >/dev/null 2>&1; then
+    ok "$1: /.snapshots is a btrfs subvolume"
+  else
+    not_ok "$1: /.snapshots is not a btrfs subvolume ($(sudo -n stat -c %F "$work/mnt/.snapshots" 2>/dev/null || echo missing)), so Snapper and Limine's snapshot entries cannot work"
+  fi
+}
+
+# The image's hardware steps saw only UTC, so the regulatory domain is the
+# country of the timezone the owner picked, found the way the install step
+# finds it; a timezone with no country sets none.
+check_regdom() {
+  local root=$work/mnt zone country="" regdom
+  zone=$(sudo -n readlink "$root/etc/localtime") || zone=""
+  zone=${zone#*/zoneinfo/}
+  if [[ ${zone%%/*} =~ ^[A-Z]{2}$ ]]; then
+    country=${zone%%/*}
+  elif [[ -n $zone ]]; then
+    country=$(sudo -n awk -v tz="$zone" '$3 == tz { print $1; exit }' "$root/usr/share/zoneinfo/zone.tab") || country=""
+  fi
+  regdom=$(sudo -n sed -n 's/^WIRELESS_REGDOM="\{0,1\}\([A-Z][A-Z]\)"\{0,1\}$/\1/p' "$root/etc/conf.d/wireless-regdom" | tail -n 1) || regdom=""
+  if [[ $regdom == "$country" ]]; then
+    ok "$1: the wireless regulatory domain (${regdom:-none}) follows the owner's timezone ${zone:-unset}"
+  else
+    not_ok "$1: the wireless regulatory domain is ${regdom:-unset}, but the owner's timezone ${zone:-unset} is in ${country:-no country}"
+  fi
+}
+
+# ── scenarios ────────────────────────────────────────────────────────────────
+scenario_first_boot() {
+  local disk=$work/first-boot.img log=$evidence_dir/first-boot-serial.log dev
+  make_disk "$disk" $'format=1\nencrypt=0\nlane='"$lane"$'\n'
+  say "first-boot: plain install (install.conf encrypt=0)${first_boot_offline:+, no network}"
+  boot_guest "$disk" "$log" "$(limine_cmdline "$work/payload/esp/limine.conf")" ${first_boot_offline:+offline}
+  serial_expect 'install.conf sets encrypt=0' "first-boot: the encrypt unit read install.conf"
+  first_boot_finished first-boot
+  owner_setup first-boot
+  no_emergency first-boot
+  settle_guest
+  stop_guest
+  attach -P "$disk"; dev=$ATTACHED
+  [[ $(sudo -n blkid -c /dev/null -o value -s TYPE "${dev}p3") == btrfs ]] || fail "first-boot: the root is no longer plain btrfs"
+  mount_root "${dev}p3"
+  keep_guest_logs first-boot
+  owner_state first-boot
+  if sudo -n test -e "$work/mnt/var/lib/omarchy/image/deferred-steps"; then
+    not_ok "first-boot: deferred hardware steps still queued: $(sudo -n cat "$work/mnt/var/lib/omarchy/image/deferred-steps" | tr '\n' ' ')"
+  else
+    ok "first-boot: every deferred hardware step completed${first_boot_offline:+ with no network device}"
+  fi
+  sudo -n grep -qx 'encrypt=0' "$work/mnt/var/lib/omarchy/mac-first-boot/install.conf" || fail "first-boot: install.conf was not persisted"
+  esp_read "${dev}p1" "$work/esp"
+  sudo -n test ! -e "$work/esp/omarchy/install.conf" || fail "first-boot: install.conf is still on the ESP"
+  sudo -n grep -Fq 'boot():/EFI/Linux/omarchy_' "$work/esp/limine.conf" || fail "first-boot: limine.conf boots no Omarchy UKI"
+  local machine_id
+  machine_id=$(sudo -n cat "$work/mnt/etc/machine-id")
+  [[ $machine_id =~ ^[0-9a-f]{32}$ ]] || fail "first-boot: first boot left no machine ID"
+  sudo -n grep -Fq "machine-id=$machine_id" "$work/esp/limine.conf" ||
+    fail "first-boot: the deferred Limine step did not rebuild the menu for this Mac"
+  ok "first-boot: install.conf consumed, root left plain, keyring made, the deferred Limine step rebuilt the menu and UKI for this Mac, owner setup finished and the console login is up"
+  check_plymouth first-boot
+  check_snapshots first-boot
+  check_regdom first-boot
+  skip "first-boot: default audio sink: N/A in a VM (no Apple audio device, so no card profile to fall back from); hardware validation checks it"
+  umount_root "${dev}p3"
+  mkdir -p "$work/boot"
+  mount_tracked -o ro "${dev}p2" "$work/boot"
+  sudo -n grep -q 'phase=declined' "$work/boot/omarchy/encrypt.state" || fail "first-boot: encrypt.state does not record the decline"
+  umount_last
+  detach_last
+  ok "first-boot: encrypt.state records phase=declined"
+}
+
+conversion_disk=""
+
+scenario_conversion() {
+  local disk=$work/conversion.img log=$evidence_dir/conversion-serial.log dev luks owner_key cmdline owner_slot
+  make_disk "$disk" ""
+  say "conversion: encrypted install (no install.conf)"
+  boot_guest "$disk" "$log" "$(limine_cmdline "$work/payload/esp/limine.conf")"
+  serial_expect 'encrypting in place' "conversion: conversion start"
+  serial_expect 'conversion finished' "conversion: conversion"
+  serial_expect 'rebuilding the Limine UKI and entries' "conversion: Limine rebuilt for the LUKS root"
+  serial_expect 'sysroot.mount drop-in What=/dev/mapper/root' "conversion: sysroot repointed"
+  first_boot_finished conversion
+  ! grep -aq 'Failed to start .*Encrypt the Omarchy Mac root\|update-grub failed\|mkinitcpio -P failed\|omarchy-mac-boot-update failed' "$log" ||
+    fail "conversion: the encrypt unit reported a failure"
+  local conversion
+  conversion=$(grep -a -o 'conversion finished in [0-9]*s ([0-9]* MiB/s)' "$log" | tail -n 1)
+  ok "conversion: root converted to LUKS2 in the initrd ($conversion), Limine rebuilt, first boot finished on /dev/mapper/root"
+  owner_setup conversion
+  no_emergency conversion
+  settle_guest
+  stop_guest
+  attach -P "$disk"; dev=$ATTACHED
+  [[ $(sudo -n blkid -c /dev/null -o value -s TYPE "${dev}p3") == crypto_LUKS ]] || fail "conversion: the root is not crypto_LUKS"
+  sudo -n cryptsetup isLuks --type luks2 "${dev}p3" || fail "conversion: the root is not LUKS2"
+  luks=$(sudo -n blkid -c /dev/null -o value -s UUID "${dev}p3")
+  owner_key=$(passphrase_file owner "$owner_password")
+  luks_slot "${dev}p3" "$owner_key"; owner_slot=$SLOT
+  [[ -n $owner_slot ]] || fail "conversion: the owner's password does not open the disk"
+  [[ $(luks_slot_count "${dev}p3") == 1 ]] ||
+    fail "conversion: $(luks_slot_count "${dev}p3") key slots, not just the owner's"
+  ok "conversion: the owner's password (slot $owner_slot) opens the disk, and no other key slot is left for the temporary key or a recovery key"
+  mkdir -p "$work/boot"
+  mount_tracked -o ro "${dev}p2" "$work/boot"
+  sudo -n grep -q 'phase=finished' "$work/boot/omarchy/encrypt.state" || fail "conversion: encrypt.state is not phase=finished"
+  sudo -n grep -q "luks_uuid=$luks" "$work/boot/omarchy/encrypt.state" || fail "conversion: encrypt.state names another LUKS UUID"
+  sudo -n grep -Fxq "owner_slot=$owner_slot" "$work/boot/omarchy/encrypt.state" && ! sudo -n grep -q '^recovery_slot=' "$work/boot/omarchy/encrypt.state" ||
+    fail "conversion: encrypt.state does not record the owner's slot $owner_slot alone"
+  sudo -n test ! -e "$work/boot/omarchy/luks-key" || fail "conversion: the temporary key is still on the Boot partition"
+  umount_last
+  mount_root "${dev}p3" "$owner_key"
+  keep_guest_logs conversion
+  owner_state conversion
+  sudo -n test ! -e "$work/mnt/var/lib/omarchy/provisioning/luks-key" || fail "conversion: the provisioning copy of the temporary key remains"
+  sudo -n grep -q "^root UUID=$luks none luks" "$work/mnt/etc/crypttab" || fail "conversion: /etc/crypttab does not name the LUKS root"
+  ! sudo -n grep -q 'rd.luks.key=' "$work/mnt/etc/default/grub" || fail "conversion: /etc/default/grub still names the temporary key"
+  esp_read "${dev}p1" "$work/esp"
+  cmdline=$(limine_cmdline "$work/esp/limine.conf")
+  [[ $cmdline == *"rd.luks.name=$luks=root"* ]] || fail "conversion: Limine's command line does not unlock $luks: $cmdline"
+  [[ $cmdline != *rd.luks.key=* ]] || fail "conversion: Limine's command line still names the temporary key: $cmdline"
+  umount_root "${dev}p3"
+  detach_last
+  ok "conversion: encrypt.state finished, temporary key files gone, crypttab set, Limine unlocks $luks with no key file"
+  conversion_disk=$disk
+}
+
+need_conversion() {
+  [[ -z $conversion_disk ]] || return 0
+  say "$1 needs a converted, re-keyed disk: running conversion first"
+  scenario_conversion
+}
+
+scenario_second_boot() {
+  need_conversion second-boot
+  local disk=$work/second-boot.img log=$evidence_dir/second-boot-serial.log
+  copy_disk "$conversion_disk" "$disk"
+  disk_cmdline "$disk"
+  say "second-boot: Limine's command line, unlocked at the password prompt"
+  boot_guest "$disk" "$log" "$DISK_CMDLINE"
+  unlock_prompt second-boot
+  serial_type not-the-password
+  serial_expect 'passphrase for disk' "second-boot: the prompt again after a wrong password" 120
+  serial_type "$owner_password"
+  serial_expect 'login: ' "second-boot: login prompt"
+  grep -aq 'Failed to activate with specified passphrase' "$log" || fail "second-boot: the wrong password was not reported as refused"
+  no_emergency second-boot
+  stop_guest
+  ok "second-boot: Limine's command line asks for the disk password, refuses a wrong one, unlocks with the owner's and reaches the login prompt"
+}
+
+scenario_password_change() {
+  need_conversion password-change
+  local disk=$work/password-change.img log=$evidence_dir/password-change-serial.log dev new_password old_key new_key
+  new_password=$(head -c 64 /dev/urandom | tr -dc 'A-Za-z0-9' | head -c 16)
+  secrets+=("$new_password")
+  copy_disk "$conversion_disk" "$disk"
+  disk_cmdline "$disk"
+  say "password-change: omarchy-drive-password from the owner's console"
+  boot_guest "$disk" "$log" "$DISK_CMDLINE"
+  unlock_prompt password-change
+  serial_type "$owner_password"
+  console_login password-change "$owner_password" || fail "password-change: $owner_user could not log in with the password setup gave"
+  local replies=("\[sudo\] password for [a-z]+:=$owner_password" "Current encryption password=$owner_password"
+    "Enter passphrase to be changed:=$owner_password" "New encryption password=$new_password" "Confirm new encryption password=$new_password")
+  guest_run "password-change: omarchy-drive-password" omarchy-drive-password "${replies[@]}"
+  # Its drive list is an unprivileged blkid, which only reads the cache a root
+  # blkid leaves in /run/blkid: before one has run this boot, it finds no drive.
+  if ((guest_status != 0)) && [[ $guest_output == *"No encrypted drives"* ]]; then
+    not_ok "password-change: omarchy-drive-password finds no encrypted drive until root has run blkid this boot (its unprivileged blkid only reads /run/blkid/blkid.tab)"
+    guest_run "password-change: sudo blkid" "sudo blkid >/dev/null" "${replies[0]}"
+    guest_run "password-change: omarchy-drive-password" omarchy-drive-password "${replies[@]}"
+  fi
+  ((guest_status == 0)) || fail "password-change: omarchy-drive-password exited $guest_status (see ${log##*/})"
+  settle_guest
+  stop_guest
+  attach -P "$disk"; dev=$ATTACHED
+  old_key=$(passphrase_file owner "$owner_password")
+  new_key=$(passphrase_file new "$new_password")
+  luks_slot "${dev}p3" "$new_key"
+  [[ -n $SLOT ]] || fail "password-change: the new password does not open the disk"
+  luks_slot "${dev}p3" "$old_key"
+  [[ -z $SLOT ]] || fail "password-change: the old password still opens the disk (slot $SLOT)"
+  [[ $(luks_slot_count "${dev}p3") == 1 ]] || fail "password-change: $(luks_slot_count "${dev}p3") key slots after the change, not 1"
+  detach_last
+  ok "password-change: the new password opens the disk, the old one no longer does, and no other key slot is left"
+  log=$evidence_dir/password-change-reboot-serial.log
+  boot_guest "$disk" "$log" "$DISK_CMDLINE"
+  unlock_prompt password-change
+  serial_type "$new_password"
+  # The disk password is its own: changing it leaves the login password as setup
+  # gave it (omacom/omarchy#14431).
+  if console_login password-change "$owner_password"; then
+    ok "password-change: the next boot unlocks with the new password, and $owner_user still logs in with the login password setup gave"
+  elif console_login password-change "$new_password"; then
+    not_ok "password-change: the next boot unlocks with the new password, but $owner_user now logs in with it: the login password followed the disk's"
+  else
+    not_ok "password-change: the next boot unlocks with the new password, but neither password logs in $owner_user"
+  fi
+  no_emergency password-change
+  stop_guest
+}
+
+# The runtime packages pacman -Q printed on the console, as "name version"
+# lines: line ends and the console's escape sequences removed, both CSI (a
+# hidden cursor) and OSC (the shell's systemd context markers).
+runtime_versions() {
+  tr -d '\r' | sed -E -e $'s/\x1b\\][^\x07\x1b]*(\x07|\x1b\\\\)//g' -e $'s/\x1b\\[[0-9;?]*[[:alpha:]]//g' |
+    grep -aoE '^omarchy(-settings|-mac|-mac-boot)? [^[:space:]]+' | sort
+}
+
+# The owner updates from the console as omarchy update -y runs on a Mac: the
+# guest's network reaches the image's own repositories. The update must finish
+# with its boot files verified (update-verify), and the updated disk must boot
+# Limine's command line again. The guest's initramfs is still the one built
+# from the image before the update: the image's own rebuilt boot files are
+# what update-verify checks, and a real Mac boots them.
+scenario_update() {
+  if [[ -z ${image_ships[update]:-} ]]; then
+    skip "update: the image has no /usr/lib/omarchy/mac-boot/update-verify (post-update boot verification, omacom/omarchy-mac#543)"
+    return 0
+  fi
+  need_conversion update
+  local disk=$work/update.img log=$evidence_dir/update-serial.log replies before after name version upgraded
+  copy_disk "$conversion_disk" "$disk"
+  disk_cmdline "$disk"
+  say "update: omarchy update -y from the owner's console"
+  boot_guest "$disk" "$log" "$DISK_CMDLINE"
+  unlock_prompt update
+  serial_type "$owner_password"
+  console_login update "$owner_password" || fail "update: $owner_user could not log in with the password setup gave"
+  guest_run "update: installed runtime" "pacman -Q --color never omarchy omarchy-settings omarchy-mac omarchy-mac-boot"
+  before=$(runtime_versions <<<"$guest_output") || true
+  [[ -n $before ]] || fail "update: pacman -Q lists no runtime package before the update (see ${log##*/})"
+  # The reboot the update offers is declined, and so is removing orphans (an
+  # owner's choice that -y does not make): the guest is stopped and booted again below.
+  replies=("\[sudo\] password for [a-z]+:=$owner_password" "Reboot\?=n" "Ready\?=n"
+    "Remove [0-9]+ orphaned package\(s\)\?=n")
+  guest_wait=$update_timeout guest_run "update: omarchy update -y" "omarchy update -y" "${replies[@]}"
+  ((guest_status == 0)) || fail "update: omarchy update -y exited $guest_status (see ${log##*/})"
+  [[ $guest_output == *"boot files match"* ]] ||
+    fail "update: omarchy update finished without the boot files verified (see ${log##*/})"
+  if [[ $guest_output == *"Continuing the update without a snapshot"* ]]; then
+    not_ok "update: omarchy update took no snapshot before the upgrade (see ${log##*/})"
+  fi
+  upgraded=$(grep -acE 'upgrading [^ ]+\.\.\.|\( *[0-9]+/[0-9]+\) upgrading ' "$log") || true
+  ok "update: omarchy update -y finished with the boot files verified ($upgraded packages upgraded)"
+  guest_run "update: installed runtime" "pacman -Q --color never omarchy omarchy-settings omarchy-mac omarchy-mac-boot"
+  after=$(runtime_versions <<<"$guest_output") || true
+  [[ -n $after ]] || fail "update: pacman -Q lists no runtime package after the update (see ${log##*/})"
+  echo "runtime_before_update=$(paste -sd, - <<<"$before")" >>"$evidence_dir/run.txt"
+  echo "runtime_after_update=$(paste -sd, - <<<"$after")" >>"$evidence_dir/run.txt"
+  # A test image keeps the set's runtime through the upgrade (image-builder's test_image_pin).
+  local pinned kept=1
+  pinned=$([[ -z $image_file ]] || field test_image_pin "$image_file")
+  if [[ -n $pinned ]]; then
+    for name in $pinned; do
+      version=$(field candidate "$image_dir/PROVENANCE" | awk -F'|' -v name="$name" '$1 == name { print $2 }')
+      if ! grep -Fxq "$name $version" <<<"$after"; then
+        not_ok "update: $name is not the set's $version after the update: $(grep -E "^$name " <<<"$after" || echo missing)"
+        kept=0
+      fi
+    done
+    ((kept == 0)) || ok "update: the test image kept the set's $pinned through the upgrade"
+  fi
+  settle_guest
+  stop_guest
+  disk_cmdline "$disk"
+  log=$evidence_dir/update-reboot-serial.log
+  say "update: the updated disk boots Limine's command line"
+  boot_guest "$disk" "$log" "$DISK_CMDLINE"
+  unlock_prompt update
+  serial_type "$owner_password"
+  serial_expect 'login: ' "update: login prompt after the update"
+  no_emergency update
+  stop_guest
+  ok "update: the updated disk unlocks with the owner's password and reaches the login prompt"
+}
+
+# Mounts a disk's ESP read-only, keeps its limine.conf as evidence and sets
+# SNAP_CMDLINE to the command line of its first snapshot entry (empty if none).
+snapshot_cmdline() {
+  local dev
+  attach -P -r "$1"; dev=$ATTACHED
+  esp_read "${dev}p1" "$work/esp-copy"
+  sudo -n cat "$work/esp-copy/limine.conf" >"$evidence_dir/$2-limine.conf"
+  SNAP_CMDLINE=$(sudo -n awk '/^[[:space:]]*cmdline:.*\.snapshots\/[0-9]+\/snapshot/ { sub(/^[[:space:]]*cmdline:[[:space:]]*/, ""); print; exit }' "$work/esp-copy/limine.conf")
+  detach_last
+}
+
+# The owner snapshots the re-keyed disk and changes /etc. The snapshot's Limine
+# entry boots the snapshot without the change; omarchy-snapshot restore from
+# there, through the Mac's snapshot check, puts it back, and the normal entry
+# then boots the restored root. The check compares the running kernel with the
+# installed linux-aurora, which the guest's generic kernel never is: a refusal
+# for that reason alone is recorded as a skip, and the restore is qualified on
+# a Mac.
+scenario_snapshot_restore() {
+  if [[ -z ${image_ships[snapshot-restore]:-} ]]; then
+    skip "snapshot-restore: the image has no /etc/boot/hooks/pre.d/04-omarchy-mac-snapshot-check (snapshot boot and restore, ticket 36)"
+    return 0
+  fi
+  need_conversion snapshot-restore
+  local disk=$work/snapshot-restore.img log=$evidence_dir/snapshot-restore-serial.log sudo_reply
+  sudo_reply="\[sudo\] password for [a-z]+:=$owner_password"
+  copy_disk "$conversion_disk" "$disk"
+  disk_cmdline "$disk"
+  say "snapshot-restore: snapshot, change, boot the snapshot from its Limine entry, restore"
+  boot_guest "$disk" "$log" "$DISK_CMDLINE"
+  unlock_prompt snapshot-restore
+  serial_type "$owner_password"
+  console_login snapshot-restore "$owner_password" || fail "snapshot-restore: $owner_user could not log in"
+  guest_run "snapshot-restore: omarchy-snapshot create" "omarchy-snapshot create" "$sudo_reply"
+  ((guest_status == 0)) || fail "snapshot-restore: omarchy-snapshot create exited $guest_status (see ${log##*/})"
+  guest_wait=300 guest_run "snapshot-restore: limine-snapper-sync" "sudo limine-snapper-sync; sleep 5; sudo touch /etc/omarchy-vm-after-snapshot; sync" "$sudo_reply"
+  settle_guest
+  stop_guest
+  snapshot_cmdline "$disk" snapshot-restore
+  [[ -n $SNAP_CMDLINE ]] || fail "snapshot-restore: limine.conf has no snapshot entry after omarchy-snapshot create"
+  ok "snapshot-restore: omarchy-snapshot create added a Limine snapshot entry ($(grep -oE 'subvol=[^ ,]+' <<<"$SNAP_CMDLINE" | head -1))"
+  log=$evidence_dir/snapshot-restore-snapshot-serial.log
+  boot_guest "$disk" "$log" "$SNAP_CMDLINE"
+  unlock_prompt snapshot-restore
+  serial_type "$owner_password"
+  console_login snapshot-restore "$owner_password" || fail "snapshot-restore: no login on the snapshot boot"
+  no_emergency snapshot-restore
+  guest_run "snapshot-restore: snapshot root" "test ! -e /etc/omarchy-vm-after-snapshot && echo __marker_absent_\$((40+2))__; findmnt -no FSTYPE /"
+  grep -aq '__marker_absent_42__' "$log" || fail "snapshot-restore: the snapshot boot still shows the change made after the snapshot"
+  ok "snapshot-restore: the snapshot's Limine entry boots (unlock, login) into the snapshot, without the later change"
+  guest_wait=900 guest_run "snapshot-restore: omarchy-snapshot restore" "omarchy-snapshot restore" "$sudo_reply" \
+    "[Rr]eboot[^?[:cntrl:]]*\?[^[:cntrl:]]*=n" "\([yY]/[nN]\)=y" "\[[yY]/[nN]\]=y" "Press Enter to close\.="
+  echo "$guest_output" | tr -d '\r' | sed -E $'s/\x1b\\[[0-9;?]*[[:alpha:]]//g' | tail -n 40 >"$evidence_dir/snapshot-restore-restore-output.txt"
+  if ((guest_status != 0)) && grep -aqE 'running kernel is [^ ]+-aarch64-ARCH, not the installed linux-aurora' <<<"$guest_output"; then
+    stop_guest
+    skip "snapshot-restore: restore: the Mac's snapshot check refused it because the guest runs the generic kernel, not linux-aurora; a Mac qualifies the restore"
+    return 0
+  fi
+  ((guest_status == 0)) || fail "snapshot-restore: omarchy-snapshot restore exited $guest_status (see snapshot-restore-restore-output.txt)"
+  ok "snapshot-restore: omarchy-snapshot restore (limine-snapper-restore with the Mac's snapshot check) finished"
+  settle_guest
+  stop_guest
+  disk_cmdline "$disk"
+  log=$evidence_dir/snapshot-restore-restored-serial.log
+  boot_guest "$disk" "$log" "$DISK_CMDLINE"
+  unlock_prompt snapshot-restore
+  serial_type "$owner_password"
+  console_login snapshot-restore "$owner_password" || fail "snapshot-restore: no login after the restore"
+  no_emergency snapshot-restore
+  guest_run "snapshot-restore: restored root" "test ! -e /etc/omarchy-vm-after-snapshot && echo __restored_\$((40+2))__; findmnt -no OPTIONS / | grep -o 'subvol=[^,]*'"
+  grep -aq '__restored_42__' "$log" || fail "snapshot-restore: after the restore the normal boot still has the change made after the snapshot"
+  stop_guest
+  ok "snapshot-restore: the normal Limine entry boots the restored root: unlock, login, the post-snapshot change gone"
+}
+
+# The owner runs omarchy-system-factory-reset at the console of the re-keyed
+# disk, confirming with the disk password and "reset". The next boot finishes
+# the reset without asking for the old password and runs owner setup again:
+# afterwards only the new owner's password opens the disk, /etc drift and the old owner's files are gone, and the next boot
+# unlocks with the new password.
+scenario_factory_reset() {
+  if [[ -z ${image_ships[factory-reset]:-} ]]; then
+    skip "factory-reset: the image has no /usr/lib/omarchy/mac-boot/reset-prepare (factory reset through lifecycle dispatch, ticket 34)"
+    return 0
+  fi
+  need_conversion factory-reset
+  local disk=$work/factory-reset.img log=$evidence_dir/factory-reset-serial.log dev new_owner_key sudo_reply
+  sudo_reply="\[sudo\] password for [a-z]+:=$owner_password"
+  copy_disk "$conversion_disk" "$disk"
+  disk_cmdline "$disk"
+  say "factory-reset: omarchy-system-factory-reset from the owner's console"
+  boot_guest "$disk" "$log" "$DISK_CMDLINE"
+  unlock_prompt factory-reset
+  serial_type "$owner_password"
+  console_login factory-reset "$owner_password" || fail "factory-reset: $owner_user could not log in"
+  guest_run "factory-reset: owner file" "touch ~/omarchy-vm-owner-file; sudo touch /etc/omarchy-vm-drift" "$sudo_reply"
+  guest_wait=900 guest_run "factory-reset: omarchy-system-factory-reset" "omarchy-system-factory-reset" "$sudo_reply" \
+    "Passphrase> =$owner_password" "ype 'reset' to continue=reset" "Reboot to complete the reset\?=n"
+  echo "$guest_output" | tr -d '\r' | sed -E $'s/\x1b\\[[0-9;?]*[[:alpha:]]//g' | tail -n 40 >"$evidence_dir/factory-reset-output.txt"
+  ((guest_status == 0)) || fail "factory-reset: omarchy-system-factory-reset exited $guest_status (see factory-reset-output.txt)"
+  grep -aq 'Reset staged' "$log" || fail "factory-reset: the reset was not staged (see factory-reset-output.txt)"
+  ok "factory-reset: omarchy-system-factory-reset staged the reset through lifecycle dispatch"
+  settle_guest
+  stop_guest
+  disk_cmdline "$disk"
+  log=$evidence_dir/factory-reset-reboot-serial.log
+  boot_guest "$disk" "$log" "$DISK_CMDLINE"
+  owner_setup factory-reset
+  no_emergency factory-reset
+  ok "factory-reset: the next boot finished the reset without the old password and ran owner setup again"
+  settle_guest
+  stop_guest
+  attach -P "$disk"; dev=$ATTACHED
+  new_owner_key=$(passphrase_file owner "$owner_password")
+  luks_slot "${dev}p3" "$new_owner_key"; [[ -n $SLOT ]] || fail "factory-reset: the owner password setup set does not open the disk"
+  [[ $(luks_slot_count "${dev}p3") == 1 ]] || fail "factory-reset: $(luks_slot_count "${dev}p3") key slots after the reset, not 1"
+  mount_root "${dev}p3" "$new_owner_key"
+  keep_guest_logs factory-reset
+  owner_state factory-reset
+  sudo -n test ! -e "$work/mnt/etc/omarchy-vm-drift" || fail "factory-reset: /etc drift survived the reset"
+  sudo -n test ! -e "$work/mnt/home/$owner_user/omarchy-vm-owner-file" || fail "factory-reset: the old owner's file survived the reset"
+  umount_root "${dev}p3"
+  detach_last
+  ok "factory-reset: the new owner's password only, /etc drift and the old owner's files gone, owner setup complete"
+  disk_cmdline "$disk"
+  log=$evidence_dir/factory-reset-second-boot-serial.log
+  boot_guest "$disk" "$log" "$DISK_CMDLINE"
+  unlock_prompt factory-reset
+  serial_type "$owner_password"
+  serial_expect 'login: ' "factory-reset: login prompt on the boot after the reset"
+  no_emergency factory-reset
+  stop_guest
+  ok "factory-reset: the reset disk unlocks with the new owner's password and reaches the login prompt"
+}
+
+# ── the run ──────────────────────────────────────────────────────────────────
+owner_password=$(head -c 64 /dev/urandom | tr -dc 'A-Za-z0-9' | head -c 16)
+secrets+=("$owner_password")
+guest_status=""
+guest_output=""
+DISK_CMDLINE=""
+SNAP_CMDLINE=""
+OPENED=""
+SLOT=""
+
+ran=()
+for name in "${scenarios[@]}"; do [[ -z ${selected[$name]:-} ]] || ran+=("$name"); done
+echo "scenarios=${ran[*]}" >>"$evidence_dir/run.txt"
+hide_devices_from_udisks
+[[ -z $image_dir ]] || verify_image_dir
+unpack_payload
+build_generic_kernel
+fetch_uefi
+make_apple_dtb
+{
+  echo "run_id=$run_id"
+  echo "lane=$lane"
+  echo "generic_kernel=$(cat "$work/generic/generic.version")"
+  echo "alarm_mirror=$alarm_mirror"
+  echo "host=$(uname -n) $(uname -r)"
+  echo "harness_commit=$(git -C "$acceptance" rev-parse HEAD 2>/dev/null || true)"
+} >>"$evidence_dir/run.txt"
+for name in "${ran[@]}"; do
+  "scenario_${name//-/_}"
+done
+((checks_failed == 0)) || { echo "not ok - one or more checks failed (see $evidence_dir/run.txt)" >&2; exit 1; }
+say "all scenarios passed: ${ran[*]}"

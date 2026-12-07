@@ -1,0 +1,56 @@
+---
+title: Boot chain
+description: From Apple firmware to the Omarchy root, and what omarchy-mac-boot adds to the initramfs.
+section: How it is built
+---
+
+An Apple Silicon Mac has no UEFI of its own. Everything up to U-Boot is Apple's firmware and the Asahi Linux project's boot stages. Omarchy's part starts at the boot loader, Limine, the same boot loader x86 Omarchy uses.
+
+{{diagram:boot-chain}}
+
+## Stages
+
+| Stage | Package | What it does |
+| --- | --- | --- |
+| iBoot | Apple firmware | Enforces the boot policy set in recoveryOS and starts the chosen boot object |
+| m1n1 | `m1n1-aurora` | Asahi's m1n1 built for the Aurora kernel, with the Omarchy boot logo. Stage 1 is the boot object iBoot starts; stage 2 initialises the hardware Apple's firmware leaves alone and passes the device tree on. |
+| U-Boot | `uboot-asahi` | The UEFI implementation on Apple Silicon, built with a silent console: no banner, no logo, no boot delay. Loads the boot loader from the EFI system partition. |
+| Boot loader | Limine | Loaded from the EFI system partition. Lists one entry per kernel and per snapshot. |
+| Kernel and initramfs | `linux-aurora`, `omarchy-mac-boot` | A systemd initramfs built by mkinitcpio, carrying the vendor firmware and the Apple input drivers, bundled with the kernel as a unified kernel image |
+| Root | Omarchy | A btrfs root on the `@` subvolume, with snapper snapshots and, optionally, LUKS |
+
+## Limine
+
+- U-Boot loads Limine from `EFI/BOOT/BOOTAA64.EFI` on the EFI system partition.
+- `limine-mkinitcpio-hook` builds a unified kernel image on every kernel or initramfs change and keeps it on the EFI system partition, where U-Boot can reach it.
+- `limine-snapper-sync` lists snapper snapshots in the boot menu, and `omarchy-snapshot restore` restores one. See [Snapshots and recovery]({{page:snapshots}}).
+- The menu the user sees is Limine's, the same as on x86 Omarchy.
+
+GRUB stays only as a recovery fallback while older Macs are moved over. New installs never boot through it.
+
+## The kernel
+
+There is one kernel, `linux-aurora`, built in omarchy-pkgs from a pinned commit of [aurora-silicon/linux](https://github.com/aurora-silicon/linux). It provides `linux-asahi`, so nothing above the kernel cares about the name, and it does not provide `linux`, so it never replaces another aarch64 machine's kernel. Kernel tooling finds kernels by their package base, not by what they provide.
+
+## Initramfs
+
+The initramfs is systemd-based. Omarchy sets the platform's baseline of mkinitcpio hooks, and `omarchy-mac-boot` adds Apple fragments on top, in order, rather than overwriting it. The fragments only apply on an Apple Silicon Mac:
+
+- `MODULES` entries for the Apple keyboard and trackpad drivers, added only when the running kernel really has them as modules, so a kernel that builds a driver in does not break a later `mkinitcpio -P`;
+- `apple_pmp`, the power management coprocessor's driver, on the same terms, so an encrypted root does not wait 20 seconds for it before the passphrase prompt;
+- `pwm-apple` and a udev rule, so the keyboard backlight is on at the passphrase prompt;
+- a vendor firmware service that copies Apple firmware onto the root, and a second copy before `cryptsetup-pre.target` on encrypted Macs, so Wi-Fi and input work at the passphrase prompt;
+- a Plymouth drop-in, so the passphrase prompt is graphical;
+- the `kmod-static-nodes` ordering fix that btrfs roots need on Apple hardware.
+
+## Encryption
+
+The conversion runs in the initramfs before `sysroot.mount`. It shrinks the file system, re-encrypts it in place, then regenerates the boot entries and the initramfs with `sd-encrypt`. The splash shows its progress on the Omarchy theme's bar with one status line under it, and first-boot setup carries the same bar on to the end. The Mac's initramfs copy of the theme carries an addendum for this, which the installed theme leaves alone; on every Mac boot it also centres Plymouth's status messages under the bar instead of the top-left corner. The next boot unlocks the volume with the owner's password. The unit converts only a fresh image, whose `/var/lib/omarchy/mac-first-boot` holds both the first-boot marker `pending` and the image's `deferred-steps` file; an installed Mac that gains the unit through an update has neither and is left alone. On a fresh image it converts unless `/boot/efi/omarchy/install.conf` sets `encrypt=0`, and a missing file means encrypt. The decline is recorded as `phase=declined` in `/boot/omarchy/encrypt.state`, so it outlives that file and a factory reset. [Encryption and passwords]({{page:security}}) covers what the owner sees.
+
+After an interrupted conversion, the initramfs authenticates the saved key, preserves the pre-repair LUKS2 header on Boot, and runs cryptsetup's crash recovery before resuming. If conversion finished before its journal could advance, it authenticates the completed volume and finishes the boot setup without starting another conversion. The pre-repair header is forensic evidence only: it must never be restored automatically after encrypted data has moved. It and any interrupted temporary copies are shredded and removed after the completed-conversion state is safely recorded, before owner setup replaces the temporary key. A retry removes a stale staging name before creating its replacement.
+
+Conversion stages, command exit status and non-progress diagnostics are retained in the bounded, root-only `/boot/omarchy/encrypt.log`. Logging failures never interrupt conversion. An unexpected hardware reset may leave only the last completed stage; the log does not prove what caused that reset.
+
+## Boot verification
+
+After an update that touches the boot path, `omarchy-mac-boot` checks the kernel, the initramfs hooks, the device trees, the m1n1 payload and the Limine entries against what the installed packages say they should be. A mismatch stops the update before it offers a reboot. Hand-editing any of those files makes the next check fail, which is the point.
