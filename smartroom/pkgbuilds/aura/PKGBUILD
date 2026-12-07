@@ -1,9 +1,9 @@
-# ludagoo/aura ave/t6021-fw. The only place the aura commit is named.
+# smartroomtesting/aura ave/t6021-fw. The only place the aura commit is named.
 # A different commit also needs a new pkgver suffix, or pacman sees no update.
 _commit=13fb868849da6a286d46a4aaa010368c2649f87f
 
 # SmartRoom edge build of aura.
-# Source is ludagoo/aura ave/t6021-fw: aura main plus the hand-off of both
+# Source is smartroomtesting/aura ave/t6021-fw: aura main plus the hand-off of both
 # t6021 encoders' preloaded firmware. It is not omacom/m1n1 carry/edgeB-7.3
 # (703a0a92, the draft pin). That pin's extra commits are M3/Neo boot-loader
 # fixes; this package keeps the room's stage-2 hand-off instead.
@@ -18,7 +18,7 @@ pkgrel=1
 pkgdesc='Aurora Silicon bootloader for Apple Silicon (SmartRoom edge build)'
 arch=('aarch64')
 groups=('omarchy-platform-apple-silicon')
-url='https://github.com/ludagoo/aura'
+url='https://github.com/smartroomtesting/aura'
 license=('MIT' 'GPL-2.0-only')
 # Matches the m1n1-aurora this package stands in for, so m1n1>=1.6.1 is met.
 _compat=1.6.1.aurora23
@@ -27,7 +27,7 @@ conflicts=('m1n1' 'm1n1-aurora' 'm1n1-neo' 'linux-aurora<7.3.0')
 replaces=('m1n1-aurora' 'm1n1-neo')
 makedepends=('git' 'clang' 'lld' 'llvm' 'rustup' 'make' 'python')
 options=('!strip' '!debug')
-source=("aura::git+https://github.com/ludagoo/aura.git#commit=${_commit}"
+source=("aura::git+https://github.com/smartroomtesting/aura.git#commit=${_commit}"
         build-qualification.json validate-qualification.py
         bootlogo_48.bin bootlogo_128.bin bootlogo_256.bin)
 sha256sums=('SKIP'
