@@ -12,9 +12,9 @@ carry below, the edge boot packages, and `smartroom-release`. The older
 `omarchy-apple-silicon-boot-check` already accepts `aura` as the bootloader
 for `linux-aurora` (it refuses a root that has both `aura` and
 `m1n1-aurora`). No change to that check was required. The edge image installs
-`aura` from `smartroom/pkgbuilds/aura` (ludagoo/aura `ave/t6021-fw`: aura
+`aura` from `smartroom/pkgbuilds/aura` (smartroomtesting/aura `ave/t6021-fw`: aura
 main plus the hand-off of both t6021 encoders' firmware) and `linux-aurora`
-7.3 from `smartroom/pkgbuilds/linux-aurora` (ludagoo/linux
+7.3 from `smartroom/pkgbuilds/linux-aurora` (smartroomtesting/linux
 `smartroom/edge-kernel-3`: the Aurora encoder stack of `ave/t6021-j475c` on
 aurora-silicon `integration/aurora`, J475c auxiliary DMA blocks left
 disabled, plus the J475c SMC sensor tree from `smc/j475c-sensors`, the
@@ -28,7 +28,8 @@ for the maintained build, re-sync, upstream PR tracking, and release-pinning
 process for every carried package.
 The kernel is not the omarchy-pkgs#3025 pin `4454eda`: cherry-picking the
 encoder commits onto that tip conflicted in the ave driver, so the package
-builds the ludagoo tree, which has those commits and, in its base, the
+builds our fork (smartroomtesting/linux, forked from ludagoo/linux on
+2026-12-07 with the same commits), which has those commits and, in its base, the
 AQC113 own-address filter, and does not have the pin's M3/Neo carry.
 
 The 7.3 kernel's GPU driver is named `aurora`. The published edge
@@ -49,8 +50,8 @@ PKGBUILD.
 
 | Package | Source we build | Why not the channel's | Drop when |
 | --- | --- | --- | --- |
-| `linux-aurora` 7.3 | ludagoo/linux `smartroom/edge-kernel-3` `7149d1ac` (`smartroom/pkgbuilds/linux-aurora`) | The edge channel is still 7.2.11; the t6021 encoder stack, the J475c SMC sensor tree, the apple-ave usage counter, and the J475c `dcpext2`/`dcpext3` three-display wiring are not upstream | Omarchy's edge channel publishes 7.3 (edgeB2) with the encoder stack, and our sensor, counter, and display patches are upstream or dropped |
-| `aura` | ludagoo/aura `13fb8688` (`smartroom/pkgbuilds/aura`) | The channel ships m1n1-aurora, not aura, and not the t6021 encoder firmware hand-off | Omarchy publishes aura as the Mac boot loader with the t6021 hand-off |
+| `linux-aurora` 7.3 | smartroomtesting/linux `smartroom/edge-kernel-3` `7149d1ac` (`smartroom/pkgbuilds/linux-aurora`) | The edge channel is still 7.2.11; the t6021 encoder stack, the J475c SMC sensor tree, the apple-ave usage counter, and the J475c `dcpext2`/`dcpext3` three-display wiring are not upstream | Omarchy's edge channel publishes 7.3 (edgeB2) with the encoder stack, and our sensor, counter, and display patches are upstream or dropped |
+| `aura` | smartroomtesting/aura `13fb8688` (`smartroom/pkgbuilds/aura`) | The channel ships m1n1-aurora, not aura, and not the t6021 encoder firmware hand-off | Omarchy publishes aura as the Mac boot loader with the t6021 hand-off |
 | `mesa-aurora`, `vulkan-aurora` | omacom/mesa `carry/edgeB-7.3` `23791c134af` (`smartroom/pkgbuilds/mesa-aurora`, the omarchy-pkgs#3025 recipe unchanged) | The published edge Mesa opens only `asahi`; the 7.3 kernel's GPU is `aurora`, so Hyprland cannot start | The edge channel publishes that Mesa or a newer one |
 | `chromium-smartroom` 158 | Arch Linux ARM's chromium PKGBUILD plus `sr-0001`..`sr-0016` (`smartroom/pkgbuilds/chromium-smartroom`; `BUILT` names the package the image pins) | Omarchy's Chromium has no direct V4L2 decode and encode for AVD and AVE | Omarchy's Chromium carries V4L2 decode and encode for AVD/AVE (the `sr-0001`..`sr-0007` changes are prepared for Chromium main) |
 | `v4l2loopback-aurora` | Upstream v4l2loopback `v0.15.4` against our `linux-aurora-headers` (`smartroom/pkgbuilds/v4l2loopback-aurora`) | A prebuilt module for exactly our kernel (the room's network camera, `/dev/video30`); the channel has none for it | Never as a patch; rebuilt with every `linux-aurora` build |
@@ -86,7 +87,7 @@ takes a new build only when it switches to the release that contains it
 
 `smartroom-release` (recipe `smartroom/pkgbuilds/smartroom-release`) is the Studio and Mini update
 and rollback tool built on aura's trial boot (`aura-try`); see `docs/smartroom-release.md` in
-ludagoo/smartroomcontrollerfirmware, installed as its README. Its source and unit tests live
+smartroomtesting/smartroomcontrollerfirmware, installed as its README. Its source and unit tests live
 canonically in that repository (`overlay/`, `test/smartroom-release/`); this fork carries only the
 recipe, which builds the package from a pinned firmware commit, and
 `smartroom/test/smartroom-release-recipe-test.sh`, which checks that recipe and that no copy of the
@@ -105,7 +106,7 @@ It also holds the root invariant, `smartroom-release check-root` (2026-11-24): t
   automatic rollback with no person. It rides only on `smartroom/edge`, because `aura`
   (the enrolled first stage and its `aura-try` marker) exists only on the edge line.
 - **How to rebuild it reproducibly.** It is a Python script plus data files, `arch=any`, built
-  from ludagoo/smartroomcontrollerfirmware at one commit by ludagoo/omarchy-mac-installer
+  from smartroomtesting/smartroomcontrollerfirmware at one commit by smartroomtesting/omarchy-mac-installer
   `smartroom/build-packages` (`smartroom-release` is in its package list), which sets
   `SMARTROOM_FIRMWARE_COMMIT` (`_commit`), `SMARTROOM_FIRMWARE_DATE` (`pkgver`, the commit date)
   and optionally `SMARTROOM_FIRMWARE_REPO` (default the GitHub repository). `prepare()` refuses a
@@ -195,7 +196,7 @@ headless room needs; everything else is kept unchanged from upstream `main`
 | 5 | `smartroom/pkgbuilds/`: the omacom/omarchy-pkgs recipe for `omarchy-mac-boot`, unchanged except source (this fork), `depends` (`smartroom-omarchy-helpers` + `sudo` instead of `omarchy`; `asahi-scripts` as the stable 20261104-1 has it) and pkgver/_commit from the build; and the helpers' recipe | omacom builds its packages in omarchy-pkgs from omacom main; ours build from this fork | No (ours) | Never |
 | 6 | `smartroom-boot-os/` and its recipe: `smartroom-boot-os macos\|firmware [--once] [--reboot]`, supporting Apple Silicon (`aurora-bless`) and Intel T2 `Macmini8,1` (`efibootmgr` + `efivarfs`) | Zoom-room Macs switch between SmartRoom Firmware and macOS (Zoom Rooms) from Linux with no macOS password. Apple Silicon uses `aurora-bless` (`boot-volume` / `alt-boot-volume`); Intel T2 uses `efibootmgr` (`BootOrder` / `BootNext`), creates a missing SmartRoom entry, reconstructs a missing macOS `Boot####` entry from `/boot/smartroomos/macos-boot-device.bin` when `bless` overwrote `Boot0080`, and syncs Apple `efi-boot-device*` / `efi-boot-next*` efivars when present | No (ours) | Never |
 | 7 | `omarchy-mac-boot/setup/grub-console.sh`: on a headless (`/etc/omarchy-mac-boot/headless`), unencrypted image the root-device wait is `x-systemd.device-timeout=60`, not `0` (an older endless value is replaced); an encrypted image or a Mac that is not headless keeps `0`. `test/headless-device-wait-test.sh` (a new file, so `user4k.patch`'s hunks in the existing grub-console test still apply) | A room with a missing or unreadable root disk waited for ever in the initramfs with no screen; after 60 s systemd reaches the emergency target, which the room's initrd hook turns into a reboot | Maybe: "finite root wait for images with nobody to unlock" | omacom takes it |
-| 8 | `smartroom/pkgbuilds/smartroom-release` (source and tests canonical in ludagoo/smartroomcontrollerfirmware): trial-boot update and automatic rollback for Studio (aura-try) and Intel Mini (Limine one-shot + iTCO/softdog), root ownership invariant, and remote migrate for old Minis | Parity: one update tool on both lines; old Minis move without a USB visit. See the process above | No (ours) | Never |
+| 8 | `smartroom/pkgbuilds/smartroom-release` (source and tests canonical in smartroomtesting/smartroomcontrollerfirmware): trial-boot update and automatic rollback for Studio (aura-try) and Intel Mini (Limine one-shot + iTCO/softdog), root ownership invariant, and remote migrate for old Minis | Parity: one update tool on both lines; old Minis move without a USB visit. See the process above | No (ours) | Never |
 | 9 | Fork workflows & lints: `.github/workflows/` (all `workflow_dispatch`-only, adding `check.yml` and `smartroom-ci.yml`), `bin/test-ci.sh`, `test/workflows.sh`, `legacy-aliases.txt` (read by `smartroom/test/legacy_names_lint.py`), `ai-attribution-allow.txt`, and SmartRoom headers in `README.md` and `AGENTS.md` | Keep fork CI manual/secret-free and guard SmartRoom naming, attribution, and workflow policy | No (ours) | Never |
 
 Nothing else differs from omacom (#6, #7, #8, and #9 are our additions beside theirs). In particular the initramfs, in-place
@@ -234,7 +235,7 @@ sync" above, run `bin/test-ci.sh` (in an Arch Linux environment) and
 when omacom/omarchy-pkgs moves its `omarchy-mac-boot` recipe, diff it against
 `smartroom/pkgbuilds/omarchy-mac-boot/PKGBUILD`; when the channel moves
 to a new Omarchy release, run `smartroom-omarchy-helpers/sync-from-runtime`.
-Then rebuild with `ludagoo/omarchy-mac-installer` `smartroom/build-packages`.
+Then rebuild with `smartroomtesting/omarchy-mac-installer` `smartroom/build-packages`.
 
 Every workflow under `.github/workflows/` is `workflow_dispatch`-only (enforced
 by `test/workflows.sh`), read-only, and uses no secrets. `.github/workflows/smartroom-ci.yml`
@@ -245,7 +246,7 @@ and `smartroom/test/all` in upstream `tests.yml`'s pinned Arch container, compar
 
 `omarchy-mac-first-boot` also populates the `smartroom` keyring when the
 image ships `/usr/share/pacman/keyrings/smartroom.gpg`: a SmartRoom release
-image (`ludagoo/omarchy-mac-installer`) takes every package
+image (`smartroomtesting/omarchy-mac-installer`) takes every package
 from one repository signed with the SmartRoom package key, and each Mac's
 first boot makes its keyring from that directory. Stock images ship no such
 file and populate what they did before (`mac-first-boot-test.sh`,
