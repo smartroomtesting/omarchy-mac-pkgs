@@ -237,8 +237,26 @@ when omacom/omarchy-pkgs moves its `omarchy-mac-boot` recipe, diff it against
 to a new Omarchy release, run `smartroom-omarchy-helpers/sync-from-runtime`.
 Then rebuild with `smartroomtesting/omarchy-mac-installer` `smartroom/build-packages`.
 
-Every workflow under `.github/workflows/` is `workflow_dispatch`-only (enforced
-by `test/workflows.sh`), read-only, and uses no secrets. `.github/workflows/smartroom-ci.yml`
+Every workflow under `.github/workflows/` is read-only and uses no secrets, and
+all but the pull request tests and their gate are `workflow_dispatch`-only
+(enforced by `test/workflows.sh`). `.github/workflows/check-tests.yml` (workflow
+`tests`) runs `bin/test-ci.sh` on a pull request's head commit when a maintainer
+adds the `run-tests` label (the label comes off again, so adding it after the
+next push runs them again), or by hand for a pull request number or a ref.
+`.github/workflows/check-tests-required.yml` adds the check `tests-required`,
+which passes only when `tests` passed on the pull request's current head
+commit. Require `tests-required` in branch protection, not `tests`: a `tests`
+job skipped for another label counts as passing there. The tests run on
+`ubuntu-latest`, which gets `device-tree-compiler` and an en_US.UTF-8 locale
+from apt and `sh` as bash, as on Arch. To use the SmartRoom build runners, register them with this
+repository (or share them with it through an organization runner group), then
+set the repository variable `CI_RUNS_ON` to `["self-hosted","linux","smartroom-build"]`.
+Only a pull request from this repository gets them; a fork's pull request and
+every run by hand stay on `ubuntu-latest`. A pull request runs the workflow
+files of its own branch, so a fork could edit them to ask for any runner this
+repository has: before registering runners here, require approval for every
+outside contributor's workflow run (Settings, Actions, General) and have the
+runner refuse a fork's job itself. `.github/workflows/smartroom-ci.yml`
 runs every package's `test/all` (including `smartroom-boot-os`), `test/workflows.sh`,
 and `smartroom/test/all` in upstream `tests.yml`'s pinned Arch container, comparing
 `smartroom-omarchy-helpers` against `omacom/omarchy` at its `SOURCE` commit.

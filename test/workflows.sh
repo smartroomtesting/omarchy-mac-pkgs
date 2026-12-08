@@ -1,5 +1,8 @@
 #!/usr/bin/env bash
-# Every workflow is workflow_dispatch only. pull_request_target is not a trigger.
+# Every workflow is workflow_dispatch only, except the pull request tests
+# (check-tests.yml: the run-tests label or by hand) and their merge gate
+# (check-tests-required.yml: pull request events and after a tests run).
+# pull_request_target is not a trigger.
 # Pins are required on the workflows this fork added. Upstream files keep their own pins.
 set -euo pipefail
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
@@ -13,6 +16,11 @@ root = Path(sys.argv[1])
 files = sorted(root.glob("*.yml"))
 assert {p.name for p in files} >= {"check.yml", "tests.yml", "mac-manual.yml", "smartroom-ci.yml", "package-resolution.yml"}
 forbidden = ("push", "pull_request", "pull_request_target", "schedule", "workflow_run", "release", "repository_dispatch")
+# The only workflows with other triggers, and exactly those triggers.
+exceptions = {
+    "check-tests.yml": ["pull_request", "workflow_dispatch"],
+    "check-tests-required.yml": ["pull_request", "workflow_run"],
+}
 
 def on_map(data, name):
     on = data.get(True)
@@ -26,6 +34,12 @@ for path in files:
     text = path.read_text(encoding="utf-8")
     data = yaml.safe_load(text)
     keys = list(on_map(data, path.name))
+    if path.name in exceptions:
+        if sorted(keys) != exceptions[path.name]:
+            raise SystemExit(f"{path.name}: triggers must be {exceptions[path.name]}, got {keys}")
+        if "pull_request_target" in text:
+            raise SystemExit(f"{path.name}: pull_request_target")
+        continue
     if keys != ["workflow_dispatch"]:
         raise SystemExit(f"{path.name}: trigger must be workflow_dispatch only, got {keys}")
     for word in forbidden:
@@ -51,6 +65,55 @@ if (step.get("with") or {}).get("persist-credentials") is not False:
 ci = (root / "smartroom-ci.yml").read_text(encoding="utf-8")
 if "secrets." in ci or "contents: write" in ci or "id-token" in ci:
     raise SystemExit("smartroom-ci.yml gained a secret or a write token")
-print(f"workflows: {len(files)} dispatch-only")
+# The pull request tests: the label or by hand only; the job named tests runs
+# bin/test-ci.sh on the picked commit, on ubuntu-latest unless CI_RUNS_ON names
+# runners, and then only for a pull request from this repository; its own
+# cancelling group; a clean workspace at the end. The gate passes only on a
+# tests check on the head commit and runs nothing from the pull request.
+tests = yaml.safe_load((root / "check-tests.yml").read_text(encoding="utf-8"))
+gate = yaml.safe_load((root / "check-tests-required.yml").read_text(encoding="utf-8"))
+on = on_map(tests, "check-tests.yml")
+if on["pull_request"] != {"types": ["labeled"]}:
+    raise SystemExit(f"check-tests.yml: pull_request must be types [labeled], got {on['pull_request']!r}")
+if set(on["workflow_dispatch"]["inputs"]) != {"pr", "ref"}:
+    raise SystemExit("check-tests.yml: dispatch inputs are pr and ref")
+if tests.get("permissions") != {"contents": "read"} or "secrets." in (root / "check-tests.yml").read_text(encoding="utf-8"):
+    raise SystemExit("check-tests.yml: reads only and names no secret")
+job = tests["jobs"]["tests"]
+if job.get("name") != "tests" or job.get("needs") != "prepare" or job.get("permissions") != {"contents": "read"}:
+    raise SystemExit("check-tests.yml: the job named tests needs prepare and reads only")
+if "github.event.label.name == 'run-tests'" not in tests["jobs"]["prepare"].get("if", ""):
+    raise SystemExit("check-tests.yml: prepare does not wait for the run-tests label")
+if job["runs-on"] != ("${{ github.event.pull_request.head.repo.full_name == github.repository "
+                      "&& vars.CI_RUNS_ON != '' && fromJSON(vars.CI_RUNS_ON) || 'ubuntu-latest' }}"):
+    raise SystemExit(f"check-tests.yml: runs-on {job['runs-on']!r}")
+conc = job.get("concurrency") or {}
+if not str(conc.get("group", "")).startswith("ci-tests-${{ github.repository }}-") or conc.get("cancel-in-progress") is not True:
+    raise SystemExit("check-tests.yml: the tests job is not in its own cancelling ci-tests group")
+if not str(job.get("timeout-minutes", "")).isdigit():
+    raise SystemExit("check-tests.yml: the tests job has no timeout")
+steps = job["steps"]
+co = next(s for s in steps if str(s.get("uses", "")).startswith("actions/checkout@"))
+if (co["with"].get("ref") != "${{ needs.prepare.outputs.sha }}" or co["with"].get("clean") is not True
+        or co["with"].get("persist-credentials") is not False):
+    raise SystemExit("check-tests.yml: checkout is not the picked commit, cleaned, without credentials")
+if not any(s.get("run") == "bash bin/test-ci.sh" for s in steps):
+    raise SystemExit("check-tests.yml: the tests job does not run bin/test-ci.sh")
+if steps[-1].get("if") != "always()" or "clean -ffdx" not in steps[-1].get("run", ""):
+    raise SystemExit("check-tests.yml: the last step does not always clean the workspace")
+on = on_map(gate, "check-tests-required.yml")
+if on["pull_request"] != {"types": ["opened", "synchronize", "reopened", "labeled", "unlabeled"]}:
+    raise SystemExit(f"check-tests-required.yml: pull_request types {on['pull_request']!r}")
+if on["workflow_run"] != {"workflows": ["tests"], "types": ["completed"]}:
+    raise SystemExit(f"check-tests-required.yml: workflow_run {on['workflow_run']!r}")
+req = gate["jobs"]["tests-required"]
+if req.get("name") != "tests-required" or req.get("runs-on") != "ubuntu-latest":
+    raise SystemExit("check-tests-required.yml: the gate job is tests-required on ubuntu-latest")
+if req.get("permissions") != {"actions": "read", "checks": "read", "contents": "read"}:
+    raise SystemExit("check-tests-required.yml: the gate reads only")
+body = yaml.dump(gate)
+if "actions/checkout" in body or "secrets." in body or "check_name=tests" not in body:
+    raise SystemExit("check-tests-required.yml: the gate checks out code, names a secret, or does not read the tests check")
+print(f"workflows: {len(files)} dispatch-only, or the pull request tests and their gate")
 PY
 echo ok
