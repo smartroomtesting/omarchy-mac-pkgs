@@ -12,7 +12,7 @@ The seven records dated 2026-08-27 to 2026-08-29 were copied byte for byte from 
 
 ## Adding a record
 
-1. Run the checks in [`docs/apple-silicon-hardware-validation.md`](../../../docs/apple-silicon-hardware-validation.md) and keep the report `tools/hardware/remote-check` prints.
+1. Run `tools/hardware/remote-check` and keep its report.
 2. Write the record's `README.md`: date (with time zone), Mac model and board, kernel and boot packages, what passed, failed or was not tested, and the inputs it binds (commits, candidate hashes).
 3. Leave out credentials, account names, network addresses and private paths.
 4. Upload anything bulky to an immutable location, add it to `artifacts.tsv`, and run `tools/hardware/evidence-verify --fetch`.
