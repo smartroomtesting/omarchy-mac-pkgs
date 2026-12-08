@@ -1,4 +1,4 @@
-# ludagoo/linux smartroom/edge-kernel-3 (fix/ws8 commit below). The only place
+# smartroomtesting/linux smartroom/edge-kernel-3 (fix/ws8 commit below). The only place
 # the kernel commit is named. A different commit also needs a new _aurorarel, or
 # pacman sees no update.
 _commit=7149d1ac27bf522f1996e9bac69d9daaac04b5ae
@@ -13,7 +13,7 @@ _commit=7149d1ac27bf522f1996e9bac69d9daaac04b5ae
 # for Macs on the Omarchy edge channel. It reaches rc and stable only after
 # cold-boot qualification on M1 and M2.
 
-# SmartRoom edge image. Kernel 7.3 from ludagoo/linux smartroom/edge-kernel-3:
+# SmartRoom edge image. Kernel 7.3 from smartroomtesting/linux smartroom/edge-kernel-3:
 # the Aurora encoder stack of ave/t6021-j475c (the T6021 driver series and the
 # J475c enable, which leaves the encoders' auxiliary DMA blocks disabled) on
 # aurora-silicon integration/aurora, plus the J475c SMC sensor tree
@@ -48,7 +48,7 @@ _desc="AArch64 Apple Silicon (Aurora kernel)"
 pkgver="${_auroraver}.aurora${_aurorarel}"
 arch=('aarch64')
 groups=('omarchy-platform-apple-silicon')
-url="https://github.com/ludagoo/linux"
+url="https://github.com/smartroomtesting/linux"
 license=('GPL2')
 
 makedepends=(
@@ -56,7 +56,7 @@ makedepends=(
   tar xz xmlto python git patch
 )
 options=('!strip')
-source=(validate-config.py configure.sh "linux::git+https://github.com/ludagoo/linux.git#commit=${_commit}"
+source=(validate-config.py configure.sh "linux::git+https://github.com/smartroomtesting/linux.git#commit=${_commit}"
         rust-toolchain.toml bindgen-kernel.py config)
 sha256sums=('aca7420a18139474da62a81c77fc6e5c3f25001f872b6e11e18605cd892aa4c3'
             'b95c0f0ddf106f3861e0e62a746af6a881fb8e0f356a892961f9e86062877400'

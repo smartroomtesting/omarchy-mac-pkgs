@@ -6,7 +6,7 @@ on Apple's AVD and AVE. There is no VA-API and no hybrid: `use_vaapi=false`,
 `use_v4l2_codec=true`.
 
 It is built on an aarch64 Mac Studio and shipped as a prebuilt package whose
-digest is recorded in `BUILT` and pinned in `ludagoo/omarchy-mac-installer`
+digest is recorded in `BUILT` and pinned in `smartroomtesting/omarchy-mac-installer`
 (`smartroom/room/prebuilt.sha256`).
 
 What is added to Arch Linux ARM's build:

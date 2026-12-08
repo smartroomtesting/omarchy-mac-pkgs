@@ -26,7 +26,7 @@ A test unit (`/etc/smartroom/unit-role` says `test`) keeps macOS as its default 
   present.
 
 Going the other way (macOS to SmartRoom Firmware) is macOS's `bless` via
-`smartroom/mac/smartroom-boot-os` in `ludagoo/omarchy-mac-installer`.
+`smartroom/mac/smartroom-boot-os` in `smartroomtesting/omarchy-mac-installer`.
 
 Tests: `test/all` (simulated `aurora-bless` and simulated `efibootmgr` +
 `efivars`; no root, no Mac).
