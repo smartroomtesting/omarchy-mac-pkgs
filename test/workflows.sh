@@ -80,16 +80,20 @@ if set(on["workflow_dispatch"]["inputs"]) != {"pr", "ref"}:
 if tests.get("permissions") != {"contents": "read"} or "secrets." in (root / "check-tests.yml").read_text(encoding="utf-8"):
     raise SystemExit("check-tests.yml: reads only and names no secret")
 job = tests["jobs"]["tests"]
-if job.get("name") != "tests" or job.get("needs") != "prepare" or job.get("permissions") != {"contents": "read"}:
-    raise SystemExit("check-tests.yml: the job named tests needs prepare and reads only")
+# Named tests only when it tests the commit its check is recorded on.
+if job.get("name") != ("${{ (github.event_name == 'pull_request' || needs.prepare.outputs.sha == github.sha) && 'tests' "
+                       "|| format('tests of {0}', inputs.pr != '' && format('#{0}', inputs.pr) || inputs.ref) }}"):
+    raise SystemExit(f"check-tests.yml: the tests job's name {job.get('name')!r}")
+if job.get("needs") != "prepare" or job.get("permissions") != {"contents": "read"}:
+    raise SystemExit("check-tests.yml: the tests job needs prepare and reads only")
 if "github.event.label.name == 'run-tests'" not in tests["jobs"]["prepare"].get("if", ""):
     raise SystemExit("check-tests.yml: prepare does not wait for the run-tests label")
 if job["runs-on"] != ("${{ github.event.pull_request.head.repo.full_name == github.repository "
                       "&& vars.CI_RUNS_ON != '' && fromJSON(vars.CI_RUNS_ON) || 'ubuntu-latest' }}"):
     raise SystemExit(f"check-tests.yml: runs-on {job['runs-on']!r}")
 conc = job.get("concurrency") or {}
-if not str(conc.get("group", "")).startswith("ci-tests-${{ github.repository }}-") or conc.get("cancel-in-progress") is not True:
-    raise SystemExit("check-tests.yml: the tests job is not in its own cancelling ci-tests group")
+if conc.get("group") != "ci-tests-${{ github.repository }}-${{ github.event.label.name == 'run-tests' && format('pr-{0}', github.event.pull_request.number) || format('run-{0}', github.run_id) }}" or conc.get("cancel-in-progress") is not True:
+    raise SystemExit(f"check-tests.yml: the tests job's group {conc!r}")
 if not str(job.get("timeout-minutes", "")).isdigit():
     raise SystemExit("check-tests.yml: the tests job has no timeout")
 steps = job["steps"]

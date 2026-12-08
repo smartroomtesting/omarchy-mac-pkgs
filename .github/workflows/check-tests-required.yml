@@ -46,27 +46,30 @@ jobs:
           WAIT_MINUTES: 60
         run: |
           set -uo pipefail
-          checks() {
-            gh api "repos/$GITHUB_REPOSITORY/commits/$SHA/check-runs?check_name=tests&filter=all&per_page=100" \
-              --jq '[.check_runs[] | select(.app.slug == "github-actions")]
-                | "\(any(.[]; .conclusion == "success")) \(map(select(.status != "completed")) | length)"'
-          }
-          queued() {
-            gh api "repos/$GITHUB_REPOSITORY/actions/workflows/check-tests.yml/runs?head_sha=$SHA&per_page=100" \
-              --jq '[.workflow_runs[] | select(.status | IN("queued", "in_progress", "requested", "waiting", "pending"))] | length'
+          # Only check-tests.yml's runs count: a check run named tests that
+          # succeeded in one of their check suites. A workflow that a pull
+          # request adds with a job named tests does not.
+          poll() {
+            runs=$(gh api "repos/$GITHUB_REPOSITORY/actions/workflows/check-tests.yml/runs?head_sha=$SHA&per_page=100" \
+              --jq '.workflow_runs[] | "\(.check_suite_id) \(.status)"') &&
+              passed=$(gh api "repos/$GITHUB_REPOSITORY/commits/$SHA/check-runs?check_name=tests&filter=all&per_page=100" \
+                --jq '.check_runs[] | select(.app.slug == "github-actions" and .conclusion == "success") | .check_suite.id')
           }
           start=$(date +%s)
           errors=0
           while :; do
             waited=$(( $(date +%s) - start ))
-            if state=$(checks) && runs=$(queued); then
+            if poll; then
               errors=0
-              read -r passed running <<<"$state"
-              if [[ $passed == true ]]; then
-                echo "A tests check passed on $SHA."
-                exit 0
-              fi
-              running=$(( running + runs ))
+              running=0
+              while read -r suite status; do
+                [[ -n $suite ]] || continue
+                if grep -qx "$suite" <<<"$passed"; then
+                  echo "A tests check passed on $SHA."
+                  exit 0
+                fi
+                case $status in queued | in_progress | requested | waiting | pending) running=$(( running + 1 )) ;; esac
+              done <<<"$runs"
             else
               errors=$(( errors + 1 ))
               (( errors < 5 )) || { echo "::error::Could not read the checks of $SHA."; exit 1; }
@@ -88,8 +91,8 @@ jobs:
 
   rerun:
     # Runs from the default branch after a tests run, with no pull request
-    # code: if tests passed on a commit that is an open pull request's head
-    # and its gate is red, re-run that gate.
+    # code: if check-tests.yml's tests passed on a commit that is still an
+    # open pull request's head and its gate is red, re-run that gate.
     name: re-run tests-required
     if: github.event_name == 'workflow_run' && github.event.workflow_run.conclusion == 'success'
     runs-on: ubuntu-latest
@@ -106,33 +109,38 @@ jobs:
           SHA: ${{ github.event.workflow_run.head_sha }}
         run: |
           set -euo pipefail
+          suites=$(gh api "repos/$GITHUB_REPOSITORY/actions/workflows/check-tests.yml/runs?head_sha=$SHA&per_page=100" \
+            --jq '.workflow_runs[].check_suite_id')
           passed=$(gh api "repos/$GITHUB_REPOSITORY/commits/$SHA/check-runs?check_name=tests&filter=all&per_page=100" \
-            --jq '[.check_runs[] | select(.app.slug == "github-actions" and .conclusion == "success")] | length')
-          if [[ $passed == 0 ]]; then
-            echo "No passing tests check on $SHA."
-            exit 0
-          fi
-          open=$(gh api "repos/$GITHUB_REPOSITORY/commits/$SHA/pulls" \
-            --jq '[.[] | select(.state == "open" and .head.sha == env.SHA)] | length')
-          if [[ $open == 0 ]]; then
-            echo "$SHA is not the head of an open pull request."
+            --jq '.check_runs[] | select(.app.slug == "github-actions" and .conclusion == "success") | .check_suite.id')
+          if [[ -z $(comm -12 <(sort -u <<<"$suites") <(sort -u <<<"$passed")) ]]; then
+            echo "No passing tests check from check-tests.yml on $SHA."
             exit 0
           fi
           for _ in $(seq 20); do
             run=$(gh api "repos/$GITHUB_REPOSITORY/actions/workflows/check-tests-required.yml/runs?head_sha=$SHA&event=pull_request&per_page=1" \
-              --jq '.workflow_runs[0] // empty | "\(.id) \(.status) \(.conclusion)"')
+              --jq '.workflow_runs[0] // empty | "\(.id) \(.status) \(.conclusion) \(.head_repository.owner.login):\(.head_branch)"')
             if [[ -z $run ]]; then
               echo "No tests-required run on $SHA."
               exit 0
             fi
-            read -r id status conclusion <<<"$run"
+            read -r id status conclusion head <<<"$run"
             if [[ $status == completed ]]; then
               if [[ $conclusion == success ]]; then
                 echo "tests-required already passed on $SHA."
-              else
-                gh api -X POST "repos/$GITHUB_REPOSITORY/actions/runs/$id/rerun" --silent
-                echo "Re-ran tests-required (run $id) on $SHA."
+                exit 0
               fi
+              # Only while it is still that pull request's head: the gate's
+              # group is per pull request, so re-running an older commit's
+              # gate would cancel the current one.
+              open=$(gh api -X GET "repos/$GITHUB_REPOSITORY/pulls" -f state=open -f head="$head" \
+                --jq '[.[] | select(.head.sha == env.SHA)] | length')
+              if [[ $open == 0 ]]; then
+                echo "$SHA is no longer the head of an open pull request from $head."
+                exit 0
+              fi
+              gh api -X POST "repos/$GITHUB_REPOSITORY/actions/runs/$id/rerun" --silent
+              echo "Re-ran tests-required (run $id) on $SHA."
               exit 0
             fi
             sleep 15

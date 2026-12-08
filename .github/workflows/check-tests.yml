@@ -10,10 +10,10 @@ name: tests
 #     commit, and the label comes off again, so adding it after the next
 #     push runs the suite again.
 #   - Or run it by hand (gh workflow run check-tests.yml): pr = a pull
-#     request number tests that pull request's head commit; ref = a branch,
-#     tag or commit. A run by hand records its check on the commit it was
-#     started from, so to count for a pull request start it from the pull
-#     request's branch (--ref <branch>).
+#     request number tests that pull request's head commit; ref = a branch
+#     or tag of this repository. A run by hand records its check on the
+#     commit it was started from, so to count for a pull request start it
+#     from the pull request's branch (--ref <branch>).
 # Nothing else starts it: no push, no other pull request event, no schedule.
 on:
   pull_request:
@@ -26,7 +26,7 @@ on:
         type: string
         default: ""
       ref:
-        description: Branch, tag or commit to test when pr is empty. Empty uses the commit you started from.
+        description: Branch or tag of this repository to test when pr is empty. Empty uses the commit you started from.
         required: false
         type: string
         default: ""
@@ -73,35 +73,36 @@ jobs:
           if [[ $GITHUB_EVENT_NAME == pull_request ]]; then
             sha=$HEAD_SHA
             [[ $HEAD_REPO == "$GITHUB_REPOSITORY" ]] || same_repo=false
+          elif [[ -n $PR ]]; then
+            [[ $PR =~ ^[0-9]+$ ]] || { echo "::error::pr is a pull request number, not '$PR'"; exit 1; }
+            read -r sha head_repo < <(gh api "repos/$GITHUB_REPOSITORY/pulls/$PR" --jq '"\(.head.sha) \(.head.repo.full_name // "")"')
+            [[ $head_repo == "$GITHUB_REPOSITORY" ]] || same_repo=false
+          elif [[ -n $REF ]]; then
+            # A branch or tag of this repository, not a bare commit, which
+            # could be a fork's.
+            if ! gh api "repos/$GITHUB_REPOSITORY/git/ref/heads/$REF" --silent 2>/dev/null &&
+              ! gh api "repos/$GITHUB_REPOSITORY/git/ref/tags/$REF" --silent 2>/dev/null; then
+              echo "::error::ref is a branch or tag of this repository, not '$REF'"
+              exit 1
+            fi
+            sha=$(gh api "repos/$GITHUB_REPOSITORY/commits/$REF" --jq .sha)
           else
-            if [[ -n $PR ]]; then
-              [[ $PR =~ ^[0-9]+$ ]] || { echo "::error::pr is a pull request number, not '$PR'"; exit 1; }
-              read -r sha head_repo < <(gh api "repos/$GITHUB_REPOSITORY/pulls/$PR" --jq '"\(.head.sha) \(.head.repo.full_name // "")"')
-              [[ $head_repo == "$GITHUB_REPOSITORY" ]] || same_repo=false
-            elif [[ -n $REF ]]; then
-              sha=$(gh api "repos/$GITHUB_REPOSITORY/commits/$REF" --jq .sha)
-            else
-              sha=$GITHUB_SHA
-            fi
-            # The check is recorded on GITHUB_SHA. Never let it stand for
-            # another commit on an open pull request's head.
-            if [[ $sha != "$GITHUB_SHA" ]]; then
-              heads=$(gh api "repos/$GITHUB_REPOSITORY/commits/$GITHUB_SHA/pulls" \
-                --jq '[.[] | select(.state == "open" and .head.sha == env.GITHUB_SHA) | "#\(.number)"] | join(" ")')
-              if [[ -n $heads ]]; then
-                echo "::error::This run would test $sha but record its tests check on $GITHUB_SHA, the head of $heads. Leave pr and ref empty to test $heads, or start the run from the default branch."
-                exit 1
-              fi
-              echo "::warning::This run tests $sha. Its tests check is recorded on $GITHUB_SHA, the commit it was started from, so it counts for no pull request. Add the run-tests label, or start the run from the pull request's branch."
-            fi
+            sha=$GITHUB_SHA
           fi
           [[ $sha =~ ^[0-9a-f]{40}$ ]] || { echo "::error::no commit to test"; exit 1; }
+          if [[ $GITHUB_EVENT_NAME != pull_request && $sha != "$GITHUB_SHA" ]]; then
+            echo "::notice::This run tests $sha, not $GITHUB_SHA (the commit it was started from, where its check is recorded), so the job is not named tests and counts for no pull request. To count, add the run-tests label or start the run from the pull request's branch."
+          fi
           echo "Testing $sha (same repository: $same_repo)"
           echo "sha=$sha" >>"$GITHUB_OUTPUT"
           echo "same_repo=$same_repo" >>"$GITHUB_OUTPUT"
 
   tests:
-    name: tests
+    # Named tests only when it tests the commit its check is recorded on (a
+    # pull request's head, or the commit a run by hand started from). A run
+    # by hand for another commit is named after what it tested, and the gate
+    # does not count it.
+    name: ${{ (github.event_name == 'pull_request' || needs.prepare.outputs.sha == github.sha) && 'tests' || format('tests of {0}', inputs.pr != '' && format('#{0}', inputs.pr) || inputs.ref) }}
     needs: prepare
     # ubuntu-latest until the CI_RUNS_ON repository variable names other
     # runners as a JSON list of labels. To use the SmartRoom build runners:
@@ -110,21 +111,27 @@ jobs:
     # ["self-hosted","linux","smartroom-build"] (either architecture).
     # Only a pull request from this repository gets them. A fork's pull
     # request and every run by hand use ubuntu-latest: this repository is
-    # public, and a run by hand may name a fork's commit.
+    # public, and a run by hand may name a fork's commit. CI_RUNS_ON names
+    # only the build runners, never the lab runner.
     runs-on: ${{ github.event.pull_request.head.repo.full_name == github.repository && vars.CI_RUNS_ON != '' && fromJSON(vars.CI_RUNS_ON) || 'ubuntu-latest' }}
     timeout-minutes: 45
     concurrency:
-      group: ci-tests-${{ github.repository }}-${{ github.event.pull_request.number || inputs.pr || inputs.ref || github.run_id }}
+      # A newer labeled run for the same pull request cancels this one. A run
+      # by hand, or for another label, has a group of its own.
+      group: ci-tests-${{ github.repository }}-${{ github.event.label.name == 'run-tests' && format('pr-{0}', github.event.pull_request.number) || format('run-{0}', github.run_id) }}
       cancel-in-progress: true
     permissions:
       contents: read
     steps:
-      # A self-hosted runner keeps its home and /tmp between jobs, and its
-      # home may hold keys. The suite gets its own home, temp and caches
-      # under RUNNER_TEMP, removed by the last step.
+      # A self-hosted runner keeps its workspace (.git hooks and config
+      # included), home and /tmp between jobs, and its home may hold keys.
+      # The job starts from an empty workspace, and the suite gets its own
+      # home, temp and caches under RUNNER_TEMP, removed by the last step.
       - name: Work under the runner's temp directory
         run: |
           set -euo pipefail
+          chmod -R u+rwX "${GITHUB_WORKSPACE:?}" 2>/dev/null || true
+          find "$GITHUB_WORKSPACE" -mindepth 1 -maxdepth 1 -exec rm -rf -- {} +
           ci=$RUNNER_TEMP/ci
           rm -rf "$ci"
           mkdir -p "$ci/home" "$ci/tmp" "$ci/cache"
@@ -171,6 +178,7 @@ jobs:
           chmod -R u+rwX "$GITHUB_WORKSPACE" "$RUNNER_TEMP/ci" 2>/dev/null || true
           if [[ -d $GITHUB_WORKSPACE/.git ]]; then
             git -C "$GITHUB_WORKSPACE" clean -ffdxq || true
-            git -C "$GITHUB_WORKSPACE" reset -q --hard || true
           fi
+          # .git too: its hooks and config would run in the next job's checkout.
+          find "${GITHUB_WORKSPACE:?}" -mindepth 1 -maxdepth 1 -exec rm -rf -- {} + || true
           rm -rf "$RUNNER_TEMP/ci"
