@@ -1,0 +1,14 @@
+# Docs-reference lint (smartroom/test/docs_reference_lint.py). One entry per line:
+# kind, pattern, reason, separated by tabs.
+#   ref     a path a doc may name though it is not in this checkout
+#           (another repository's file, a branch, upstream tooling);
+#           a fourth field limits it to the docs whose path matches
+#   lineref a line that is not a source line reference
+ref	^smartroom/(edge|main|edge-kernel-3|upstream-main)$	a git branch name, not a path
+ref	^smartroom/(build-packages|build-image|release-pack|desk-check|mac/smartroom-boot-os|room/prebuilt\.sha256)$	omarchy-mac-installer's tools and pins, named as the installer's
+ref	^test/smartroom-release(/all)?$	the firmware repo's release-tool tests, named as the firmware's	^CARRY\.md$
+ref	^tools/aurora-sep/aurora-touchid/fprintd-aurora\.conf$	a file of iconidentify/aurora-linux, named with that repository and commit	^omarchy-mac/ORIGINS\.md$
+ref	^test/manual/wifi-first-join-check\.sh$	a manual check to record, not a tracked script	^omarchy-mac/README\.md$
+ref	^(test/vm|test/shell\.d/asahi-fresh-vm-run-test\.sh)$	paths in maralcbr/omarchy-mx-mac at the commit this directory was moved from	^tools/acceptance/README\.md$
+ref	^bin/omarchy-(install-asahi-fresh|update-asahi-bundle)$	commands of the Omarchy tree the guest runs (--source)	^tools/acceptance/asahi-fresh/README\.md$
+ref	^(bin/(asahi-release|mac-aurora-pin|publish-artifact|build-matrix|repo|asahi-runtime-release|asahi-candidate-lineage|asahi-package-payload|omarchy-release)|test/(asahi-release|asahi-runtime-release|aurora-mac-pin))$	commands and tests of omacom or the fork's omarchy-pkgs lanes, named as theirs	^tools/release/README\.md$
