@@ -1,9 +1,19 @@
 # The room's network camera: one v4l2loopback device (firmware overlay
 # etc/modprobe.d/smartroom-network-camera.conf) for exactly one linux-aurora build.
-# The kernel values are linux-aurora's _auroraver, _aurorarel and pkgrel: rebuild per kernel.
-_auroraver=7.3.0
-_aurorarel=0sredge4
-_aurorapkgrel=1
+# Kernel release values are derived automatically from ../linux-aurora/PKGBUILD
+# (or LINUX_AURORA_PKGBUILD) so bumping linux-aurora never drifts out of sync.
+_kernel_pkgbuild="${LINUX_AURORA_PKGBUILD:-$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.." && pwd)/linux-aurora/PKGBUILD}"
+if [[ ! -f $_kernel_pkgbuild ]]; then
+  echo "v4l2loopback-aurora: cannot find linux-aurora PKGBUILD at $_kernel_pkgbuild" >&2
+  return 1 2>/dev/null || exit 1
+fi
+_auroraver=$(sed -n 's/^_auroraver=//p' "$_kernel_pkgbuild" | head -n1)
+_aurorarel=$(sed -n 's/^_aurorarel=//p' "$_kernel_pkgbuild" | head -n1)
+_aurorapkgrel=$(sed -n 's/^pkgrel=//p' "$_kernel_pkgbuild" | head -n1)
+[[ $_auroraver =~ ^[0-9]+(\.[0-9]+)+$ && $_aurorarel =~ ^[0-9A-Za-z._]+$ && $_aurorapkgrel =~ ^[0-9]+$ ]] || {
+  echo "v4l2loopback-aurora: unexpected kernel version values from $_kernel_pkgbuild ($_auroraver / $_aurorarel / $_aurorapkgrel)" >&2
+  return 1 2>/dev/null || exit 1
+}
 _kernver="${_auroraver}-${_aurorarel}-${_aurorapkgrel}-ARCH"
 _aurorapkg="${_auroraver}.aurora${_aurorarel}-${_aurorapkgrel}"
 

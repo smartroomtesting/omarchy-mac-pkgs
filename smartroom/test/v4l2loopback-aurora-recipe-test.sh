@@ -43,6 +43,15 @@ module_values=$(bash -c 'source "$1"; printf "%s %s %s\n" "$_auroraver" "$_auror
 )
 AURORA_KERNEL_BUILD_DIR=/x bash -c 'source "$1"; [[ " ${makedepends[*]} " != *linux-aurora-headers* ]]' _ "$recipe" ||
   fail "with AURORA_KERNEL_BUILD_DIR the installed headers are not required"
+
+# Auto-derivation: a bumped linux-aurora PKGBUILD updates _kernver, pkgver, and depends automatically.
+tmp_k=$(mktemp)
+trap 'rm -f "$tmp_k"' EXIT
+printf '_auroraver=7.4.0\n_aurorarel=0sredge9\npkgrel=2\n' >"$tmp_k"
+derived=$(LINUX_AURORA_PKGBUILD="$tmp_k" bash -c 'source "$1"; printf "%s|%s|%s\n" "$_kernver" "$pkgver" "${depends[*]}"' _ "$recipe")
+[[ $derived == "7.4.0-0sredge9-2-ARCH|0.15.4_7.4.0.aurora0sredge9.2|linux-aurora=7.4.0.aurora0sredge9-2" ]] ||
+  fail "auto-derived values mismatch: $derived"
+
 grep -q 'LLVM="${AURORA_LLVM:-/usr/lib/llvm18/bin/}"' "$recipe" || fail "build does not use /usr/lib/llvm18/bin/"
 grep -q 'modinfo -F vermagic' "$recipe" || fail "check() does not verify the module's vermagic"
 grep -q 'extra/v4l2loopback.ko' "$recipe" || fail "module path is not usr/lib/modules/KVER/extra/v4l2loopback.ko"

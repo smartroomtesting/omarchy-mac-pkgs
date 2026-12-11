@@ -6,7 +6,7 @@ is `/opt/smartroom/room-controller` (`smartroom-controller.service`).
 
 `smartroom/edge` (this branch) is our only active SmartRoom line on this fork:
 upstream omacom `main` (`95b0dd9`, synced 2026-11-20) plus the SmartRoom
-carry below, the edge boot packages, and `smartroom-release`. The older
+carry below and the edge boot packages. The older
 `smartroom/main` branch is retired.
 
 `omarchy-apple-silicon-boot-check` already accepts `aura` as the bootloader
@@ -85,13 +85,12 @@ serves it from the release's signed `[smartroom-release]` repository. A room
 takes a new build only when it switches to the release that contains it
 (`smartroom-release-repo switch`); nothing pulls it from a live repository.
 
-`smartroom-release` (recipe `smartroom/pkgbuilds/smartroom-release`) is the Studio and Mini update
+`smartroom-release` is the Studio and Mini update
 and rollback tool built on aura's trial boot (`aura-try`); see `docs/smartroom-release.md` in
-smartroomtesting/smartroomcontrollerfirmware, installed as its README. Its source and unit tests live
-canonically in that repository (`overlay/`, `test/smartroom-release/`); this fork carries only the
-recipe, which builds the package from a pinned firmware commit, and
-`smartroom/test/smartroom-release-recipe-test.sh`, which checks that recipe and that no copy of the
-tree is back here. It installs a
+smartroomtesting/smartroomcontrollerfirmware, installed as its README. Its source, PKGBUILD recipe
+(`packages/smartroom-release/PKGBUILD`), and unit tests live
+canonically in that repository (`overlay/`, `packages/`, `test/smartroom-release/`);
+`smartroom/test/smartroom-release-recipe-test.sh` ensures no duplicate copy returns here. It installs a
 release's root and boot set beside the running one, boots it once under aura's 178 s
 hardware watchdog, and keeps it only when the room proves healthy (Room Controller
 connected, network up, no screen lost, five quiet minutes inside fifteen); otherwise aura
@@ -107,7 +106,7 @@ It also holds the root invariant, `smartroom-release check-root` (2026-11-24): t
   (the enrolled first stage and its `aura-try` marker) exists only on the edge line.
 - **How to rebuild it reproducibly.** It is a Python script plus data files, `arch=any`, built
   from smartroomtesting/smartroomcontrollerfirmware at one commit by smartroomtesting/omarchy-mac-installer
-  `smartroom/build-packages` (`smartroom-release` is in its package list), which sets
+  `smartroom/build-packages` (from firmware `packages/smartroom-release/PKGBUILD`), which sets
   `SMARTROOM_FIRMWARE_COMMIT` (`_commit`), `SMARTROOM_FIRMWARE_DATE` (`pkgver`, the commit date)
   and optionally `SMARTROOM_FIRMWARE_REPO` (default the GitHub repository). `prepare()` refuses a
   checkout at another commit; `check()` runs the firmware's `test/smartroom-release/all` (needs
@@ -196,7 +195,7 @@ headless room needs; everything else is kept unchanged from upstream `main`
 | 5 | `smartroom/pkgbuilds/`: the omacom/omarchy-pkgs recipe for `omarchy-mac-boot`, unchanged except source (this fork), `depends` (`smartroom-omarchy-helpers` + `sudo` instead of `omarchy`; `asahi-scripts` as the stable 20261104-1 has it) and pkgver/_commit from the build; and the helpers' recipe | omacom builds its packages in omarchy-pkgs from omacom main; ours build from this fork | No (ours) | Never |
 | 6 | `smartroom-boot-os/` and its recipe: `smartroom-boot-os macos\|firmware [--once] [--reboot]`, supporting Apple Silicon (`aurora-bless`) and Intel T2 `Macmini8,1` (`efibootmgr` + `efivarfs`) | Zoom-room Macs switch between SmartRoom Firmware and macOS (Zoom Rooms) from Linux with no macOS password. Apple Silicon uses `aurora-bless` (`boot-volume` / `alt-boot-volume`); Intel T2 uses `efibootmgr` (`BootOrder` / `BootNext`), creates a missing SmartRoom entry, reconstructs a missing macOS `Boot####` entry from `/boot/smartroomos/macos-boot-device.bin` when `bless` overwrote `Boot0080`, and syncs Apple `efi-boot-device*` / `efi-boot-next*` efivars when present | No (ours) | Never |
 | 7 | `omarchy-mac-boot/setup/grub-console.sh`: on a headless (`/etc/omarchy-mac-boot/headless`), unencrypted image the root-device wait is `x-systemd.device-timeout=60`, not `0` (an older endless value is replaced); an encrypted image or a Mac that is not headless keeps `0`. `test/headless-device-wait-test.sh` (a new file, so `user4k.patch`'s hunks in the existing grub-console test still apply) | A room with a missing or unreadable root disk waited for ever in the initramfs with no screen; after 60 s systemd reaches the emergency target, which the room's initrd hook turns into a reboot | Maybe: "finite root wait for images with nobody to unlock" | omacom takes it |
-| 8 | `smartroom/pkgbuilds/smartroom-release` (source and tests canonical in smartroomtesting/smartroomcontrollerfirmware): trial-boot update and automatic rollback for Studio (aura-try) and Intel Mini (Limine one-shot + iTCO/softdog), root ownership invariant, and remote migrate for old Minis | Parity: one update tool on both lines; old Minis move without a USB visit. See the process above | No (ours) | Never |
+| 8 | `smartroom/test/smartroom-release-recipe-test.sh` (source, recipe, and tests canonical in smartroomtesting/smartroomcontrollerfirmware): guard ensuring no duplicate `smartroom-release` copy returns to this fork | Parity: one update tool on both lines; recipe lives with source in firmware | No (ours) | Never |
 | 9 | Fork workflows & lints: `.github/workflows/` (all `workflow_dispatch`-only, adding `check.yml` and `smartroom-ci.yml`), `bin/test-ci.sh`, `test/workflows.sh`, `legacy-aliases.txt` (read by `smartroom/test/legacy_names_lint.py`), `ai-attribution-allow.txt`, and SmartRoom headers in `README.md` and `AGENTS.md` | Keep fork CI manual/secret-free and guard SmartRoom naming, attribution, and workflow policy | No (ours) | Never |
 
 Nothing else differs from omacom (#6, #7, #8, and #9 are our additions beside theirs). In particular the initramfs, in-place
