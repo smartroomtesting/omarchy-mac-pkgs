@@ -1,6 +1,6 @@
 # smartroom-omarchy-helpers
 
-SmartRoom Firmware only (ludagoo fork). Not an Omarchy package.
+SmartRoom Firmware only (SmartRoom fork). Not an Omarchy package.
 
 `omarchy-mac-boot` depends on `omarchy`, the full desktop. SmartRoom rooms
 run no desktop, so our build of `omarchy-mac-boot` depends on this package
