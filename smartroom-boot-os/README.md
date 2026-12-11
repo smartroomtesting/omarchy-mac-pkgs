@@ -1,6 +1,6 @@
 # smartroom-boot-os
 
-SmartRoom Firmware only (ludagoo fork). Not an Omarchy package.
+SmartRoom Firmware only (SmartRoom fork). Not an Omarchy package.
 
 Switches a room Mac (Apple Silicon Studio or Intel T2 Mac mini) between
 SmartRoom Firmware and macOS (which runs Zoom Rooms) from Linux, with no

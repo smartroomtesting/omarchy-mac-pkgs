@@ -211,7 +211,7 @@ def allowed(path: str, allow: list) -> bool:
 def list_files(root: Path) -> list:
     if (root / ".git").exists():
         done = subprocess.run(
-            ["git", "-C", str(root), "ls-files", "-z"],
+            ["git", "-C", str(root), "ls-files", "-z", "--cached", "--others", "--exclude-standard"],
             check=True,
             capture_output=True,
         )
