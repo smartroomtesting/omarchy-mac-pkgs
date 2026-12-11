@@ -1,11 +1,10 @@
-# SmartRoom only: choose the Mac's startup volume (macOS or SmartRoom
-# Firmware) from Linux.
-# - Apple Silicon: Omarchy's aurora-bless
-# - Intel T2 (Macmini8,1): efibootmgr + efivarfs
+# SmartRoom only: choose an Apple Silicon Mac's startup volume (macOS or
+# SmartRoom Firmware) from Linux via Omarchy's aurora-bless. Intel T2 Mac mini
+# (efibootmgr) lives in smartroomtesting/smartroomcontrollerfirmware.
 pkgname=smartroom-boot-os
 pkgver=${SMARTROOM_MAC_PKGS_DATE:?set by smartroom/build-packages}
 pkgrel=1
-pkgdesc='Switch a room Mac between SmartRoom Firmware and macOS (aurora-bless / efibootmgr)'
+pkgdesc='Switch an Apple Silicon room Mac between SmartRoom Firmware and macOS (aurora-bless)'
 arch=('any')
 url='https://github.com/smartroomtesting/omarchy-mac-pkgs'
 license=('MIT')
@@ -13,7 +12,6 @@ makedepends=('git')
 depends=('bash' 'systemd')
 optdepends=(
   'aurora-bless: Apple Silicon startup target switching'
-  'efibootmgr: Intel T2 UEFI NVRAM startup target switching'
 )
 _commit=${SMARTROOM_MAC_PKGS_COMMIT:?set by smartroom/build-packages}
 source=("omarchy-mac-pkgs::git+https://github.com/smartroomtesting/omarchy-mac-pkgs.git#commit=${_commit}")
