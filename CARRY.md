@@ -32,14 +32,11 @@ builds our fork (smartroomtesting/linux, forked from ludagoo/linux on
 2026-12-07 with the same commits), which has those commits and, in its base, the
 AQC113 own-address filter, and does not have the pin's M3/Neo carry.
 
-The 7.3 kernel's GPU driver is named `aurora`. The published edge
-`mesa-aurora` (20261107, `b7b03c5b3b8`) opens only `asahi`, so EGL fails and
-Hyprland aborts at start, with or without a screen. `smartroom/pkgbuilds/mesa-aurora`
-is the omarchy-pkgs#3025 (edgeB2) recipe, unchanged: omacom/mesa
-`carry/edgeB-7.3` `23791c134af`, which opens `aurora` and still accepts
-`asahi`. It builds `mesa-aurora` and `vulkan-aurora`, and the image takes
-both from the SmartRoom repo by name. Drop it when the edge channel
-publishes that Mesa or a newer one.
+The 7.3 kernel's GPU driver is named `aurora`. Omarchy's edge channel now
+publishes `mesa-aurora` and `vulkan-aurora` (`1:26.3.0_devel.20261208` and
+newer, from `omacom/omarchy-pkgs#3025`) which open `aurora` and still accept
+`asahi`, so our carried `mesa-aurora` PKGBUILD has been dropped and images take
+both directly from the edge channel.
 
 ### What an edge room runs that only we maintain
 
@@ -52,7 +49,6 @@ PKGBUILD.
 | --- | --- | --- | --- |
 | `linux-aurora` 7.3 | smartroomtesting/linux `smartroom/edge-kernel-3` `7149d1ac` (`smartroom/pkgbuilds/linux-aurora`) | The edge channel is still 7.2.11; the t6021 encoder stack, the J475c SMC sensor tree, the apple-ave usage counter, and the J475c `dcpext2`/`dcpext3` three-display wiring are not upstream | Omarchy's edge channel publishes 7.3 (edgeB2) with the encoder stack, and our sensor, counter, and display patches are upstream or dropped |
 | `aura` | smartroomtesting/aura `0f591198` (`smartroom/pkgbuilds/aura`) | The channel ships m1n1-aurora, not aura, and not the t6021 encoder firmware hand-off | Omarchy publishes aura as the Mac boot loader with the t6021 hand-off |
-| `mesa-aurora`, `vulkan-aurora` | omacom/mesa `carry/edgeB-7.3` `23791c134af` (`smartroom/pkgbuilds/mesa-aurora`, the omarchy-pkgs#3025 recipe unchanged) | The published edge Mesa opens only `asahi`; the 7.3 kernel's GPU is `aurora`, so Hyprland cannot start | The edge channel publishes that Mesa or a newer one |
 | `chromium-smartroom` 158 | Arch Linux ARM's chromium PKGBUILD plus `sr-0001`..`sr-0016` (`smartroom/pkgbuilds/chromium-smartroom`; `BUILT` names the package the image pins) | Omarchy's Chromium has no direct V4L2 decode and encode for AVD and AVE | Omarchy's Chromium carries V4L2 decode and encode for AVD/AVE (the `sr-0001`..`sr-0007` changes are prepared for Chromium main) |
 | `v4l2loopback-aurora` | Upstream v4l2loopback `v0.15.4` against our `linux-aurora-headers` (`smartroom/pkgbuilds/v4l2loopback-aurora`) | A prebuilt module for exactly our kernel (the room's network camera, `/dev/video30`); the channel has none for it | Never as a patch; rebuilt with every `linux-aurora` build |
 
