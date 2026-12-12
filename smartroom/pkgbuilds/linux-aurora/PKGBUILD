@@ -34,8 +34,8 @@ _auroraver=7.3.0
 _aurorarel=0sredge4
 pkgrel=1
 
-# The GPU driver is named "aurora". smartroom/pkgbuilds/mesa-aurora is the
-# Mesa that opens it.
+# The GPU driver is named "aurora". Omarchy's edge channel ships mesa-aurora
+# (26.3.0_devel.20261208+) which opens it directly.
 
 # Any m1n1 1.6.1 loads these device trees. The Neo's own Stage 2 comes from the
 # image, so the floor stays where M1 and M2 users' m1n1-aurora already meets it.
