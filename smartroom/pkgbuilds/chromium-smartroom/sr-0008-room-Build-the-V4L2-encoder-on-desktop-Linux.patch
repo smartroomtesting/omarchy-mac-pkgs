@@ -21,10 +21,10 @@ diff --git a/media/gpu/gpu_video_encode_accelerator_factory.cc b/media/gpu/gpu_v
 index bf879d5..8079dd4 100644
 --- a/media/gpu/gpu_video_encode_accelerator_factory.cc
 +++ b/media/gpu/gpu_video_encode_accelerator_factory.cc
-@@ -58,14 +58,16 @@ namespace media {
- namespace {
- #if BUILDFLAG(USE_V4L2_CODEC)
- std::unique_ptr<VideoEncodeAccelerator> CreateV4L2VEA() {
+@@ -62,14 +62,16 @@
+     const gpu::GpuPreferences&,
+     const gpu::GpuDriverBugWorkarounds&,
+     const gpu::GPUInfo::GPUDevice&) {
 -#if BUILDFLAG(IS_CHROMEOS)
 +#if BUILDFLAG(IS_LINUX)
 +  // Same runtime gate as the VA-API encoder on desktop Linux.

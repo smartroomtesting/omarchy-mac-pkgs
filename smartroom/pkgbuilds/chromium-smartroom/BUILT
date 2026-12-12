@@ -3,14 +3,9 @@
 # pkgbuild_sha256 (the .BUILDINFO field makepkg writes), so a recipe change
 # needs a new build and new values here and in the installer's
 # smartroom/room/prebuilt.sha256.
-package=chromium-smartroom-158.0.8127.36-3-aarch64.pkg.tar.xz
-package_sha256=614a39d897240f3d94bd42667638e986d8253708eb44daf8c7d55483a4c2f680
-pkgbuild_sha256=6be583326eab6f0e49fad223b7905053c28b67e9738ef0a0d09521401f0a6d53
-builddate=1795200034
-built_on=Mac Studio (j475c), unprivileged build user, room-158-makepkg.sh prep then build
+package=chromium-smartroom-159.0.8154.58-1-aarch64.pkg.tar.xz
+package_sha256=5ee0e93a5a19109f90d7941a4e335068c27b0fffee84b348b7f77c98382459da
+pkgbuild_sha256=7b42abbf6d4ed849be3d7525287fec53c21f2bb7b8cd563e34fb79962adeac50
+builddate=1797095910
+built_on=home-studio-heavy (lucas-test-m2max-studio, M2 Max), unprivileged build user, build-chromium-smartroom.sh prep then build
 rust=rustup 1.99.0-aarch64-unknown-linux-gnu (SR_RUST_SYSROOT)
-# The recipe changed after that build: pkgrel 4 declares the shared libraries
-# it links (_soname_depends, from the package's NEEDED; record in NEEDED). The
-# shipped package is still -3 until the next build, which replaces the values
-# above and drops this line.
-recipe_after_build=49571fd2297e4f8ba8ee9d65684e02a356ad89df1cbc4d8d31f2b29a9aa61e4d

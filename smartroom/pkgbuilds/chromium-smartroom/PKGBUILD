@@ -55,7 +55,24 @@ depends=(
 
 # Shared libraries linked by the built package (from `soname-depends --names NEEDED`).
 # Populated after each build so pacman enforces exact ABI compatibility.
-_soname_depends=()
+# Codec libraries (simdutf, dav1d, openh264, opus, webp, FLAC) stay bundled.
+_soname_depends=(
+  libasound.so
+  libatk-1.0.so
+  libatk-bridge-2.0.so
+  libatspi.so
+  libcairo.so
+  libdbus-1.so
+  libexpat.so
+  libgbm.so
+  libgcc_s.so
+  libgio-2.0.so
+  libglib-2.0.so
+  libgobject-2.0.so
+  libpango-1.0.so
+  libudev.so
+  libxkbcommon.so
+)
 depends+=("${_soname_depends[@]}")
 
 makedepends=(
@@ -126,7 +143,7 @@ source=(
 noextract=(chromium-$pkgver-lite.tar.xz)
 sha256sums=(
   '14785ef091598166f20dcd3b787f0e945929db56150010febecc5c7fdf5349c6'
-  '5c6181997f446dceab89fbacd297440e7ea7d25e09d18f1b5bdfcfc25145d8a3'
+  '75fd6b0e64c7edccac18f5f4d96296f4435a77b3dc1d1008fc8fbdc976093605'
   '1b3ce6c3680ee141a0c976a928deb0bdae899666dbc2e49ac16d7fe5bc4128f4'
   '6f804802f4ef24af2e1cf198854cc87560b4fb2085a869b288a4382a6fae865a'
   'ebf74154266d0b6d6cc957c413f845052c5fcfce7745befb8821595cdf3f7d49'
@@ -154,7 +171,7 @@ sha256sums=(
   'e5f1fe578a4e48b3727a9b1685741e21510c4825680b578ea2650eccbc64f11a'
   'bd83ba309b3ab0358ce20ea659a65826c89daa7ea4b1855839a3e047f887a367'
   '073642fa99130aab5faa87bd3aa40491431a01c437ed9209e1ed5d7161888ae4'
-  'cc040fcad0baa12f37ffd590b06df85fb215bcf0317e9f830831982d7c2c8bcd'
+  'b2434900391c2af5f314d04b730c5ed1bd9100ee031a96ba809ca7a3ef44fbc9'
   '496f1c30e7db5c0c394ef4796fecf538488ad83efbfea7fc56ba8ccb980eb659'
   'ab6453e8e5661962e70cb7b6015bcf1d9de2af7464db2941fd4099cede7e9ce6'
   '8f68e28c4fcc2bb7ee6018d0df29ede048f5b64f0ac11739c4f2470700f7bf0d'
@@ -224,8 +241,57 @@ prepare() {
   ln -sf /usr/bin/go third_party/dawn/tools/golang/linux-amd64/bin/go
   ln -sf /usr/bin/gperf third_party/gperf/cipd/bin/gperf
 
+  # The lite tarball ships CIPD gn for linux-amd64. V8 metagen executes
+  # buildtools/linux64/gn and passes `gn desc -q`, which Arch gn 2540 lacks.
+  # Replace it with the aarch64 gn pinned by DEPS gn_version.
+  python3 ../fetch-deps.py --host-cpu arm64 . buildtools/linux64
+
   rm -rf third_party/devtools-frontend/src/node_modules/esbuild
   ln -s /usr/lib/node_modules/esbuild third_party/devtools-frontend/src/node_modules/esbuild
+
+  # Clang 23 dropped typefunchashpointersplit; keep the earlier alloc-token mode.
+  if [[ $(clang -dumpversion) == 23.* ]]; then
+    sed -i 's/-falloc-token-mode=typefunchashpointersplit/-falloc-token-mode=typehashpointersplit/' \
+      build/config/sanitizers/BUILD.gn
+  fi
+}
+
+# Crubit revision pinned by this Chromium release (tools/rust/update_rust.py).
+# cc_bindings_from_rs must be built by the same rustc that compiles the tree.
+_crubit_rev=6cdbd6b427cbaf539e32c84d8df42a4830981304
+
+_ensure_crubit() {
+  local _src="$srcdir/crubit"
+  local _dest="$srcdir/chromium-$pkgver/third_party/rust-toolchain/crubit"
+  local _rustc_libs _host
+
+  if [[ ! -f $_src/Cargo.toml ]]; then
+    rm -rf "$_src"
+    git -c init.defaultBranch=main init "$_src"
+    git -C "$_src" fetch --depth 1 \
+      https://chromium.googlesource.com/external/github.com/google/crubit.git \
+      "$_crubit_rev"
+    git -C "$_src" checkout --detach FETCH_HEAD
+  fi
+
+  mkdir -p "$_dest/bin" "$_dest/lib/third_party"
+  ln -sfn "$_src" "$_dest/lib/third_party/crubit"
+
+  if [[ -x $_dest/bin/cc_bindings_from_rs ]]; then
+    return 0
+  fi
+
+  _host=$(rustc --print host-tuple)
+  _rustc_libs="${SR_RUST_SYSROOT:-/usr}/lib/rustlib/${_host}/lib"
+  (
+    cd "$_src"
+    export CARGO_TARGET_DIR="$srcdir/crubit-target"
+    export RUSTC_BOOTSTRAP=1
+    export RUSTFLAGS="-Clink-args=-Wl,-z,origin -Clink-args=-Wl,-rpath,${_rustc_libs}"
+    cargo fetch --locked
+    cargo build --locked --release -p cc_bindings_from_rs --bin cc_bindings_from_rs
+    install -Dm755 -t "$_dest/bin" "$CARGO_TARGET_DIR/release/cc_bindings_from_rs"
+  )
 }
 
 _gn_gen() {
@@ -273,12 +339,14 @@ _gn_gen() {
     'rust_bindgen_root="/usr"'
     "rustc_version=\"$_rustc_version\""
     'added_rust_stdlib_libs=["addr2line","adler2","gimli","miniz_oxide"]'
+    'rust_crubit_root="//third_party/rust-toolchain/crubit/"'
   )
 
   gn gen out/Release --args="${_flags[*]}"
 }
 
 build() {
+  _ensure_crubit
   cd chromium-$pkgver
   export RUSTC_BOOTSTRAP=1
   _gn_gen

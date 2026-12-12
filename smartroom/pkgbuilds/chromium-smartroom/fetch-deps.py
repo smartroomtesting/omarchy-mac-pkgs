@@ -5,8 +5,11 @@
 #
 # Usage: fetch-deps.py [--target-cpu <cpu>] <chromium source dir> <path>...
 #
-# The host is always Linux x64. --target-cpu adds a CPU the build targets, as
-# target_cpu in .gclient does, so DEPS entries for it (an arm64 sysroot) apply.
+# The host defaults to Linux x64, which is what the official lite tarball
+# assumes. --host-cpu arm64 expands CIPD ${{arch}}/${{platform}}/${{os}} to the
+# native aarch64 packages (gn is linux-amd64 in the tarball). --target-cpu adds
+# a CPU the build targets, as target_cpu in .gclient does, so DEPS entries for
+# it (an arm64 sysroot) apply.
 
 import hashlib
 import json
@@ -18,6 +21,25 @@ import time
 import urllib.request
 
 HOST = {"host_os": "linux", "host_cpu": "x64", "checkout_linux": True, "checkout_x64": True, "non_git_source": True}
+
+# CIPD package names use amd64, not Chromium's x64. ${{platform}} is os-arch.
+CIPD_ARCH = {"x64": "amd64", "amd64": "amd64", "arm64": "arm64"}
+CIPD_OS = {"linux": "linux", "mac": "mac", "win": "windows"}
+
+
+def expand_cipd(package, host_os, host_cpu):
+    os_name = CIPD_OS.get(host_os)
+    arch = CIPD_ARCH.get(host_cpu)
+    if not os_name or not arch:
+        sys.exit(f"{package}: unsupported CIPD host {host_os}/{host_cpu}")
+    expanded = (
+        package.replace("${{platform}}", f"{os_name}-{arch}")
+        .replace("${{os}}", os_name)
+        .replace("${{arch}}", arch)
+    )
+    if "${" in expanded:
+        sys.exit(f"{package}: unsupported CIPD template left in {expanded}")
+    return expanded
 
 
 class Checkout(dict):
@@ -84,8 +106,6 @@ def cipd(method, body):
 
 
 def fetch_cipd(package, version, dest):
-    if "${" in package:
-        sys.exit(f"{package}: CIPD platform templates are not supported")
     instance = cipd("ResolveVersion", {"package": package, "version": version})["instance"]
     if instance["hashAlgo"] != "SHA256":
         sys.exit(f"{package}@{version}: CIPD instance is hashed with {instance['hashAlgo']}, not SHA256")
@@ -97,7 +117,16 @@ def fetch_cipd(package, version, dest):
 
 def main(src, paths, target_cpus):
     # DEPS is Python by design, with these two helpers supplied by its reader.
-    scope = {"Var": lambda name: "", "Str": str}
+    # Var() is called while deps is built, after vars = {...} has been assigned.
+    scope = {"Str": str}
+
+    def var(name):
+        try:
+            return scope["vars"][name]
+        except KeyError:
+            sys.exit(f"DEPS Var({name!r}) is unset")
+
+    scope["Var"] = var
     with open(os.path.join(src, "DEPS")) as deps:
         exec(deps.read(), scope)
     checkout = Checkout(scope.get("vars", {}), target_cpus)
@@ -116,8 +145,12 @@ def main(src, paths, target_cpus):
         if dep["dep_type"] == "cipd":
             for pkg in dep["packages"]:
                 if applies(pkg):
-                    print(f"{path}: {pkg['package']}@{pkg['version']}", flush=True)
-                    fetch_cipd(pkg["package"], pkg["version"], dest)
+                    package = expand_cipd(pkg["package"], HOST["host_os"], HOST["host_cpu"])
+                    version = pkg["version"]
+                    if not version:
+                        sys.exit(f"{path}: {package} has an empty CIPD version")
+                    print(f"{path}: {package}@{version}", flush=True)
+                    fetch_cipd(package, version, dest)
                     fetched += 1
         else:
             for obj in dep["objects"]:
@@ -135,9 +168,15 @@ def main(src, paths, target_cpus):
 if __name__ == "__main__":
     args = sys.argv[1:]
     target_cpus = []
-    while args[:1] == ["--target-cpu"] and len(args) > 1:
-        target_cpus.append(args[1])
+    while args[:2] and args[0] in ("--target-cpu", "--host-cpu") and len(args) > 1:
+        if args[0] == "--target-cpu":
+            target_cpus.append(args[1])
+        else:
+            HOST["host_cpu"] = args[1]
         args = args[2:]
     if len(args) < 2:
-        sys.exit("usage: fetch-deps.py [--target-cpu <cpu>] <chromium source dir> <path>...")
+        sys.exit(
+            "usage: fetch-deps.py [--host-cpu <cpu>] [--target-cpu <cpu>] "
+            "<chromium source dir> <path>..."
+        )
     main(args[0], args[1:], target_cpus)
