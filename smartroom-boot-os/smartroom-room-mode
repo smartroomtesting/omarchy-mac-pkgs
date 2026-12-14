@@ -1,0 +1,172 @@
+#!/bin/bash
+# smartroom-room-mode: at firmware start, read this room's mode and, when it
+# is zoom-rooms, start macOS once (smartroom-boot-os macos --once --reboot).
+# The last mode is kept, so a start with no server still acts. After 3 trips
+# to macOS within an hour, stay and leave an alert the Room Controller reports.
+#
+#   smartroom-room-mode           boot: fetch, remember, maybe start macOS
+#   smartroom-room-mode --apply   the same, when the Room Controller is told
+#
+# A test unit (/etc/smartroom/unit-role says test) stays. Root only.
+set -euo pipefail
+PATH=/usr/bin:/bin
+die() { echo "smartroom-room-mode: $*" >&2; exit 1; }
+[[ ${1:-} == --apply || -z ${1:-} ]] || die "usage: smartroom-room-mode [--apply]"
+(( EUID == 0 )) || die "run as root"
+
+role_file=${SMARTROOM_ROOM_MODE_UNIT_ROLE:-/etc/smartroom/unit-role}
+role=$(awk '!/^[[:space:]]*(#|$)/ { print $1; exit }' "$role_file" 2>/dev/null || true)
+if [[ $role == test ]]; then
+  echo "smartroom-room-mode: test unit, staying"
+  exit 0
+fi
+
+cfg=${SMARTROOM_ROOM_MODE_CONFIG:-/opt/smartroom/config/room-controller.json}
+state_file=${SMARTROOM_ROOM_MODE_STATE:-/var/lib/smartroom/room-mode.json}
+alert_file=${SMARTROOM_ROOM_MODE_ALERT:-/var/lib/smartroom/room-mode-alert.json}
+boot=${SMARTROOM_ROOM_MODE_BOOT:-smartroom-boot-os}
+curl=${SMARTROOM_ROOM_MODE_CURL:-curl}
+hour=${SMARTROOM_ROOM_MODE_WINDOW:-3600}
+limit=${SMARTROOM_ROOM_MODE_LIMIT:-3}
+now=${SMARTROOM_ROOM_MODE_NOW:-$(date +%s)}
+[[ $now =~ ^[0-9]+$ && $hour =~ ^[0-9]+$ && $limit =~ ^[0-9]+$ ]] || die "bad clock"
+mkdir -p -- "$(dirname -- "$state_file")" "$(dirname -- "$alert_file")"
+
+read_state() {
+  python3 - "$1" << 'PY'
+import json, sys
+path = sys.argv[1]
+try:
+    data = json.load(open(path, encoding="utf-8"))
+except Exception:
+    data = {}
+if not isinstance(data, dict):
+    data = {}
+mode = data.get("mode") if data.get("mode") in ("smartroom", "zoom-rooms") else ""
+trips = data.get("trips") if isinstance(data.get("trips"), list) else []
+clean = []
+for item in trips:
+    if isinstance(item, bool):
+        continue
+    if isinstance(item, int):
+        clean.append(item)
+    elif isinstance(item, str) and item.isdigit():
+        clean.append(int(item))
+print(mode)
+print(" ".join(str(item) for item in clean))
+PY
+}
+
+write_state() {
+  python3 - "$state_file" "$1" "${@:2}" << 'PY'
+import json, os, sys, tempfile
+path, mode = sys.argv[1], sys.argv[2]
+trips = [int(item) for item in sys.argv[3:]]
+fd, tmp = tempfile.mkstemp(dir=os.path.dirname(path) or ".")
+with os.fdopen(fd, "w", encoding="utf-8") as handle:
+    json.dump({"mode": mode, "trips": trips}, handle)
+    handle.write("\n")
+os.chmod(tmp, 0o644)
+os.replace(tmp, path)
+PY
+}
+
+write_alert() {
+  python3 - "$alert_file" "$now" "$1" << 'PY'
+import json, os, sys, tempfile
+path, now, count = sys.argv[1], sys.argv[2], sys.argv[3]
+body = {
+    "held": True,
+    "at": int(now),
+    "trips": int(count),
+    "message": "macOS was requested %s times in an hour; staying on SmartRoom Firmware" % count,
+}
+fd, tmp = tempfile.mkstemp(dir=os.path.dirname(path) or ".")
+with os.fdopen(fd, "w", encoding="utf-8") as handle:
+    json.dump(body, handle)
+    handle.write("\n")
+os.chmod(tmp, 0o644)
+os.replace(tmp, path)
+PY
+}
+
+server=""
+room=""
+if [[ -r $cfg ]]; then
+  {
+    read -r server
+    read -r room
+  } < <(python3 - "$cfg" << 'PY'
+import json, re, sys
+try:
+    data = json.load(open(sys.argv[1], encoding="utf-8"))
+except Exception:
+    data = {}
+if not isinstance(data, dict):
+    data = {}
+url = data.get("serverUrl") if isinstance(data.get("serverUrl"), str) else ""
+url = url.strip().rstrip("/")
+room = data.get("roomId") if isinstance(data.get("roomId"), str) else ""
+room = room.strip()
+if not (url.startswith("http://") or url.startswith("https://")):
+    url = ""
+if not re.fullmatch(r"[a-z0-9][a-z0-9-]{0,62}", room):
+    room = ""
+print(url)
+print(room)
+PY
+  )
+fi
+
+mode=""
+if [[ -n $server && -n $room ]]; then
+  body=$("$curl" -fsS --max-time 8 "$server/api/rooms/$room/config" 2>/dev/null || true)
+  if [[ -n $body ]]; then
+    mode=$(python3 -c 'import json,sys
+try:
+    data=json.loads(sys.stdin.read())
+except Exception:
+    data={}
+mode=data.get("mode") if isinstance(data, dict) else ""
+print(mode if mode in ("smartroom","zoom-rooms") else "")' <<<"$body" || true)
+  fi
+fi
+
+mapfile -t cached < <(read_state "$state_file")
+cached_mode=${cached[0]:-}
+cached_trips=${cached[1]:-}
+[[ -n $mode ]] || mode=$cached_mode
+if [[ $mode != smartroom && $mode != zoom-rooms ]]; then
+  echo "smartroom-room-mode: no mode, staying"
+  exit 0
+fi
+
+trips=()
+if [[ -n $cached_trips ]]; then
+  for stamp in $cached_trips; do
+    [[ $stamp =~ ^[0-9]+$ ]] || continue
+    if (( now >= stamp && now - stamp < hour )); then
+      trips+=("$stamp")
+    fi
+  done
+fi
+
+if [[ $mode == smartroom ]]; then
+  write_state "$mode" "${trips[@]}"
+  rm -f -- "$alert_file"
+  echo "smartroom-room-mode: smartroom, staying"
+  exit 0
+fi
+
+if (( ${#trips[@]} >= limit )); then
+  write_state "$mode" "${trips[@]}"
+  write_alert "${#trips[@]}"
+  echo "smartroom-room-mode: held after ${#trips[@]} trips, staying"
+  exit 0
+fi
+
+trips+=("$now")
+write_state "$mode" "${trips[@]}"
+rm -f -- "$alert_file"
+echo "smartroom-room-mode: zoom-rooms, starting macOS once"
+exec "$boot" macos --once --reboot

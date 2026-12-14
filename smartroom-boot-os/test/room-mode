@@ -1,0 +1,86 @@
+#!/bin/bash
+# smartroom-room-mode against a fake curl and a fake smartroom-boot-os.
+set -euo pipefail
+here=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)
+t=$(mktemp -d)
+trap 'rm -rf "$t"' EXIT
+fail() { echo "not ok - $*" >&2; exit 1; }
+
+sed -e 's/^(( EUID == 0 )) || die "run as root"$/:/' "$here/../smartroom-room-mode" >"$t/mode"
+chmod +x "$t/mode"
+cat >"$t/curl" << 'SH'
+#!/bin/bash
+printf '%s\n' "${@: -1}" >>"$STATE/urls"
+if [[ -f $STATE/fail ]]; then exit 22; fi
+cat "$STATE/body"
+SH
+cat >"$t/boot" << 'SH'
+#!/bin/bash
+printf '%s\n' "$*" >>"$STATE/boot.log"
+exit 0
+SH
+chmod +x "$t/curl" "$t/boot"
+export STATE=$t
+printf '%s\n' '{"serverUrl":"http://rooms.example","roomId":"room-1"}' >"$t/cfg"
+printf '%s\n' '{"mode":"smartroom"}' >"$t/body"
+run() {
+  rm -f "$t/boot.log" "$t/urls"
+  SMARTROOM_ROOM_MODE_CONFIG=$t/cfg \
+  SMARTROOM_ROOM_MODE_STATE=$t/state.json \
+  SMARTROOM_ROOM_MODE_ALERT=$t/alert \
+  SMARTROOM_ROOM_MODE_BOOT=$t/boot \
+  SMARTROOM_ROOM_MODE_CURL=$t/curl \
+  SMARTROOM_ROOM_MODE_UNIT_ROLE=$t/role \
+  SMARTROOM_ROOM_MODE_NOW=${NOW:-1000} \
+  "$t/mode" "$@"
+}
+
+rm -f "$t/role"
+run >"$t/out"
+[[ ! -e $t/boot.log ]] || fail "smartroom started macOS"
+grep -q 'smartroom, staying' "$t/out" || fail "smartroom did not stay: $(cat "$t/out")"
+python3 -c 'import json,sys; d=json.load(open(sys.argv[1])); assert d["mode"]=="smartroom" and d["trips"]==[]' "$t/state.json"
+echo "ok - smartroom stays and remembers the mode"
+
+printf '%s\n' '{"mode":"zoom-rooms"}' >"$t/body"
+run >"$t/out"
+[[ $(cat "$t/boot.log") == "macos --once --reboot" ]] || fail "zoom-rooms boot: $(cat "$t/boot.log" 2>/dev/null)"
+python3 -c 'import json,sys; d=json.load(open(sys.argv[1])); assert d["trips"]==[1000]' "$t/state.json"
+[[ ! -e $t/alert ]] || fail "a first trip left an alert"
+echo "ok - zoom-rooms starts macOS once"
+
+touch "$t/fail"
+NOW=1100 run >"$t/out"
+[[ $(cat "$t/boot.log") == "macos --once --reboot" ]] || fail "cached mode did not start macOS"
+python3 -c 'import json,sys; d=json.load(open(sys.argv[1])); assert d["trips"]==[1000,1100]' "$t/state.json"
+echo "ok - a start with no server uses the last mode"
+
+rm -f "$t/fail"
+NOW=1200 run >/dev/null
+python3 -c 'import json; json.dump({"mode":"zoom-rooms","trips":[1000,1100,1200]}, open("'"$t"'/state.json","w"))'
+NOW=1300 run >"$t/out"
+[[ ! -e $t/boot.log ]] || fail "a fourth trip started macOS"
+grep -q 'held after 3 trips' "$t/out" || fail "hold message: $(cat "$t/out")"
+python3 -c 'import json,sys; d=json.load(open(sys.argv[1])); assert d["held"] is True and d["trips"]==3' "$t/alert"
+echo "ok - three trips in an hour stay and leave an alert"
+
+NOW=4600 run >"$t/out"
+[[ $(cat "$t/boot.log") == "macos --once --reboot" ]] || fail "an old trip still held the room"
+echo "ok - a trip older than an hour no longer counts"
+
+printf '%s\n' test >"$t/role"
+NOW=9000 run >"$t/out"
+[[ ! -e $t/boot.log ]] || fail "a test unit started macOS"
+grep -q 'test unit' "$t/out" || fail "test unit: $(cat "$t/out")"
+echo "ok - a test unit stays"
+
+rm -f "$t/role"
+printf '%s\n' '{"mode":"smartroom"}' >"$t/body"
+NOW=9001 run >"$t/out"
+[[ ! -e $t/alert ]] || fail "returning to smartroom left the alert"
+echo "ok - smartroom clears the alert"
+
+if run --nope >/dev/null 2>"$t/err"; then fail "a bad argument was accepted"; fi
+grep -q usage "$t/err" || fail "bad argument: $(cat "$t/err")"
+grep -q '^(( EUID == 0 )) || die "run as root"$' "$here/../smartroom-room-mode" || fail "the root check moved"
+echo "ok - usage, and the root check stays in the script"

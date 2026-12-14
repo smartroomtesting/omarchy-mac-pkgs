@@ -1,0 +1,13 @@
+[Unit]
+Description=SmartRoom room mode
+After=network-online.target
+Wants=network-online.target
+ConditionPathExists=/opt/smartroom/config/room-controller.json
+
+[Service]
+Type=oneshot
+ExecStart=/usr/bin/smartroom-room-mode
+RemainAfterExit=yes
+
+[Install]
+WantedBy=multi-user.target

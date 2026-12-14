@@ -1,0 +1,3 @@
+# The Room Controller's "act now" form. The boot unit runs the same binary
+# as root and does not use this rule. No other arguments.
+smartroomcontroller ALL=(root) NOPASSWD: /usr/bin/smartroom-room-mode ^--apply$
