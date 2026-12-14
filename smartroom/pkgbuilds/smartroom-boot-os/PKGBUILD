@@ -27,5 +27,13 @@ check() {
 
 package() {
   install -Dm0755 "$srcdir/omarchy-mac-pkgs/smartroom-boot-os/smartroom-boot-os" "$pkgdir/usr/bin/smartroom-boot-os"
+  install -Dm0755 "$srcdir/omarchy-mac-pkgs/smartroom-boot-os/smartroom-room-mode" "$pkgdir/usr/bin/smartroom-room-mode"
+  install -Dm0644 "$srcdir/omarchy-mac-pkgs/smartroom-boot-os/smartroom-room-mode.service" \
+    "$pkgdir/usr/lib/systemd/system/smartroom-room-mode.service"
+  install -d "$pkgdir/usr/lib/systemd/system/multi-user.target.wants"
+  ln -s ../smartroom-room-mode.service \
+    "$pkgdir/usr/lib/systemd/system/multi-user.target.wants/smartroom-room-mode.service"
+  install -Dm0440 "$srcdir/omarchy-mac-pkgs/smartroom-boot-os/smartroom-room-mode.sudoers" \
+    "$pkgdir/etc/sudoers.d/smartroom-room-mode"
   install -Dm0644 "$srcdir/omarchy-mac-pkgs/LICENSE" "$pkgdir/usr/share/licenses/$pkgname/LICENSE"
 }

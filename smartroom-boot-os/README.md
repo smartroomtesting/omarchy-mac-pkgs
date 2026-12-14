@@ -21,4 +21,13 @@ in `smartroomtesting/smartroomcontrollerfirmware` under `mini-install/`.
 Going the other way (macOS to SmartRoom Firmware) is macOS's `bless` via
 `smartroom/mac/smartroom-boot-os` in `smartroomtesting/omarchy-mac-installer`.
 
-Tests: `test/all` (simulated `aurora-bless`; no root, no Mac).
+`smartroom-room-mode` runs at firmware start (and when the Room Controller is
+told to apply a change). It reads the room's mode from
+`GET /api/rooms/<id>/config` (`serverUrl` and `roomId` in
+`/opt/smartroom/config/room-controller.json`). `zoom-rooms` starts macOS once.
+`smartroom` stays. The last mode is kept at `/var/lib/smartroom/room-mode.json`,
+so a start with no server still acts. After 3 trips to macOS within an hour it
+stays and writes `/var/lib/smartroom/room-mode-alert.json`; the Room Controller
+reports that, and ops shows it. A test unit stays put.
+
+Tests: `test/all` (simulated `aurora-bless` and a simulated server; no root, no Mac).
