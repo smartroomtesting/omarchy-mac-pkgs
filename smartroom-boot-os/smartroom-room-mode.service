@@ -1,12 +1,14 @@
 [Unit]
 Description=SmartRoom room mode
-After=network-online.target
+After=NetworkManager.service network-online.target
 Wants=network-online.target
+Before=smartroom-controller.service
 ConditionPathExists=/opt/smartroom/config/room-controller.json
 
 [Service]
 Type=oneshot
 ExecStart=/usr/bin/smartroom-room-mode
+TimeoutStartSec=90
 RemainAfterExit=yes
 
 [Install]

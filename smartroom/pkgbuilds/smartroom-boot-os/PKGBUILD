@@ -9,7 +9,7 @@ arch=('any')
 url='https://github.com/smartroomtesting/omarchy-mac-pkgs'
 license=('MIT')
 makedepends=('git')
-depends=('bash' 'systemd')
+depends=('bash' 'curl' 'python' 'systemd')
 optdepends=(
   'aurora-bless: Apple Silicon startup target switching'
 )
@@ -33,6 +33,7 @@ package() {
   install -d "$pkgdir/usr/lib/systemd/system/multi-user.target.wants"
   ln -s ../smartroom-room-mode.service \
     "$pkgdir/usr/lib/systemd/system/multi-user.target.wants/smartroom-room-mode.service"
+  install -d -m0750 "$pkgdir/etc/sudoers.d"
   install -Dm0440 "$srcdir/omarchy-mac-pkgs/smartroom-boot-os/smartroom-room-mode.sudoers" \
     "$pkgdir/etc/sudoers.d/smartroom-room-mode"
   install -Dm0644 "$srcdir/omarchy-mac-pkgs/LICENSE" "$pkgdir/usr/share/licenses/$pkgname/LICENSE"

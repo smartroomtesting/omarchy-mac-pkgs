@@ -11,7 +11,8 @@
 set -euo pipefail
 PATH=/usr/bin:/bin
 die() { echo "smartroom-room-mode: $*" >&2; exit 1; }
-[[ ${1:-} == --apply || -z ${1:-} ]] || die "usage: smartroom-room-mode [--apply]"
+mode_arg=${1:-}
+[[ $mode_arg == --apply || -z $mode_arg ]] || die "usage: smartroom-room-mode [--apply]"
 (( EUID == 0 )) || die "run as root"
 
 role_file=${SMARTROOM_ROOM_MODE_UNIT_ROLE:-/etc/smartroom/unit-role}
@@ -22,14 +23,20 @@ if [[ $role == test ]]; then
 fi
 
 cfg=${SMARTROOM_ROOM_MODE_CONFIG:-/opt/smartroom/config/room-controller.json}
+server_url_file=${SMARTROOM_ROOM_MODE_SERVER_URL_FILE:-/etc/smartroom/server-url}
 state_file=${SMARTROOM_ROOM_MODE_STATE:-/var/lib/smartroom/room-mode.json}
 alert_file=${SMARTROOM_ROOM_MODE_ALERT:-/var/lib/smartroom/room-mode-alert.json}
 boot=${SMARTROOM_ROOM_MODE_BOOT:-smartroom-boot-os}
+systemctl_bin=${SMARTROOM_ROOM_MODE_SYSTEMCTL:-systemctl}
 curl=${SMARTROOM_ROOM_MODE_CURL:-curl}
 hour=${SMARTROOM_ROOM_MODE_WINDOW:-3600}
 limit=${SMARTROOM_ROOM_MODE_LIMIT:-3}
+default_wait=45
+[[ $mode_arg == --apply ]] && default_wait=10
+wait_secs=${SMARTROOM_ROOM_MODE_WAIT:-$default_wait}
+retry_secs=${SMARTROOM_ROOM_MODE_RETRY:-3}
 now=${SMARTROOM_ROOM_MODE_NOW:-$(date +%s)}
-[[ $now =~ ^[0-9]+$ && $hour =~ ^[0-9]+$ && $limit =~ ^[0-9]+$ ]] || die "bad clock"
+[[ $now =~ ^[0-9]+$ && $hour =~ ^[0-9]+$ && $limit =~ ^[0-9]+$ && $wait_secs =~ ^[0-9]+$ && $retry_secs =~ ^[0-9]+$ ]] || die "bad clock"
 mkdir -p -- "$(dirname -- "$state_file")" "$(dirname -- "$alert_file")"
 
 read_state() {
@@ -92,22 +99,37 @@ PY
 
 server=""
 room=""
-if [[ -r $cfg ]]; then
+if [[ -r $cfg || -r $server_url_file ]]; then
   {
     read -r server
     read -r room
-  } < <(python3 - "$cfg" << 'PY'
-import json, re, sys
+  } < <(python3 - "$cfg" "$server_url_file" "${SMARTROOM_ROOM_MODE_HOSTNAME:-}" << 'PY'
+import json, re, socket, sys
+cfg_path, url_path, host_override = sys.argv[1], sys.argv[2], sys.argv[3]
 try:
-    data = json.load(open(sys.argv[1], encoding="utf-8"))
+    data = json.load(open(cfg_path, encoding="utf-8"))
 except Exception:
     data = {}
 if not isinstance(data, dict):
     data = {}
-url = data.get("serverUrl") if isinstance(data.get("serverUrl"), str) else ""
-url = url.strip().rstrip("/")
-room = data.get("roomId") if isinstance(data.get("roomId"), str) else ""
-room = room.strip()
+url = data.get("serverUrl") or data.get("server_url") or ""
+url = url.strip().rstrip("/") if isinstance(url, str) else ""
+if not url:
+    try:
+        for line in open(url_path, encoding="utf-8"):
+            line = line.strip()
+            if line and not line.startswith("#"):
+                url = line.rstrip("/")
+                break
+    except Exception:
+        pass
+room = data.get("roomId") or data.get("room_id") or ""
+room = room.strip() if isinstance(room, str) else ""
+if not room:
+    host = host_override or socket.gethostname().split(".")[0]
+    host = host.strip().lower()
+    if host and not host.startswith("smartroom-"):
+        room = host
 if not (url.startswith("http://") or url.startswith("https://")):
     url = ""
 if not re.fullmatch(r"[a-z0-9][a-z0-9-]{0,62}", room):
@@ -119,17 +141,42 @@ PY
 fi
 
 mode=""
+curl_err=""
 if [[ -n $server && -n $room ]]; then
-  body=$("$curl" -fsS --max-time 8 "$server/api/rooms/$room/config" 2>/dev/null || true)
-  if [[ -n $body ]]; then
-    mode=$(python3 -c 'import json,sys
+  SECONDS=0
+  err_file=$(mktemp)
+  trap 'rm -f -- "$err_file"' EXIT
+  while :; do
+    : >"$err_file"
+    body=$("$curl" -fsS --connect-timeout 5 --max-time 8 "$server/api/rooms/$room/config" 2>"$err_file" || true)
+    if [[ -n $body ]]; then
+      mode=$(python3 -c 'import json,sys
 try:
     data=json.loads(sys.stdin.read())
 except Exception:
     data={}
 mode=data.get("mode") if isinstance(data, dict) else ""
 print(mode if mode in ("smartroom","zoom-rooms") else "")' <<<"$body" || true)
-  fi
+      if [[ -n $mode ]]; then
+        break
+      fi
+      curl_err="server response had no mode"
+    else
+      curl_err=$(tr '\n' ' ' <"$err_file" | sed 's/[[:space:]]\+$//')
+      [[ -n $curl_err ]] || curl_err="empty response"
+    fi
+    if (( SECONDS >= wait_secs )); then
+      echo "smartroom-room-mode: server unreachable after ${SECONDS}s ($curl_err); using cached mode" >&2
+      break
+    fi
+    sleep_for=$retry_secs
+    (( sleep_for > 0 )) || sleep_for=1
+    remaining=$(( wait_secs - SECONDS ))
+    (( sleep_for <= remaining )) || sleep_for=$remaining
+    sleep "$sleep_for"
+  done
+  rm -f -- "$err_file"
+  trap - EXIT
 fi
 
 mapfile -t cached < <(read_state "$state_file")
@@ -165,8 +212,9 @@ if (( ${#trips[@]} >= limit )); then
   exit 0
 fi
 
+"$boot" macos --once
 trips+=("$now")
 write_state "$mode" "${trips[@]}"
 rm -f -- "$alert_file"
 echo "smartroom-room-mode: zoom-rooms, starting macOS once"
-exec "$boot" macos --once --reboot
+exec "$systemctl_bin" reboot
