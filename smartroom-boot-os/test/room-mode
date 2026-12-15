@@ -11,66 +11,122 @@ chmod +x "$t/mode"
 cat >"$t/curl" << 'SH'
 #!/bin/bash
 printf '%s\n' "${@: -1}" >>"$STATE/urls"
-if [[ -f $STATE/fail ]]; then exit 22; fi
+if [[ -f $STATE/fail-times ]]; then
+  n=$(cat "$STATE/fail-times")
+  if (( n > 0 )); then
+    echo $((n - 1)) >"$STATE/fail-times"
+    echo "curl: (6) Could not resolve host" >&2
+    exit 6
+  fi
+fi
+if [[ -f $STATE/fail ]]; then
+  echo "curl: (22) The requested URL returned error: 503" >&2
+  exit 22
+fi
 cat "$STATE/body"
 SH
 cat >"$t/boot" << 'SH'
 #!/bin/bash
 printf '%s\n' "$*" >>"$STATE/boot.log"
+if [[ -f $STATE/boot-fail ]]; then
+  echo "smartroom-boot-os: aurora-bless failed" >&2
+  exit 1
+fi
 exit 0
 SH
-chmod +x "$t/curl" "$t/boot"
+cat >"$t/systemctl" << 'SH'
+#!/bin/bash
+printf '%s\n' "$*" >>"$STATE/systemctl.log"
+exit 0
+SH
+chmod +x "$t/curl" "$t/boot" "$t/systemctl"
 export STATE=$t
 printf '%s\n' '{"serverUrl":"http://rooms.example","roomId":"room-1"}' >"$t/cfg"
 printf '%s\n' '{"mode":"smartroom"}' >"$t/body"
 run() {
-  rm -f "$t/boot.log" "$t/urls"
-  SMARTROOM_ROOM_MODE_CONFIG=$t/cfg \
+  rm -f "$t/boot.log" "$t/systemctl.log" "$t/urls"
+  SMARTROOM_ROOM_MODE_CONFIG=${CFG:-$t/cfg} \
+  SMARTROOM_ROOM_MODE_SERVER_URL_FILE=$t/server-url \
+  SMARTROOM_ROOM_MODE_HOSTNAME=${HOST_OVERRIDE:-} \
   SMARTROOM_ROOM_MODE_STATE=$t/state.json \
   SMARTROOM_ROOM_MODE_ALERT=$t/alert \
   SMARTROOM_ROOM_MODE_BOOT=$t/boot \
+  SMARTROOM_ROOM_MODE_SYSTEMCTL=$t/systemctl \
   SMARTROOM_ROOM_MODE_CURL=$t/curl \
   SMARTROOM_ROOM_MODE_UNIT_ROLE=$t/role \
+  SMARTROOM_ROOM_MODE_WAIT=${WAIT:-0} \
+  SMARTROOM_ROOM_MODE_RETRY=${RETRY:-1} \
   SMARTROOM_ROOM_MODE_NOW=${NOW:-1000} \
   "$t/mode" "$@"
 }
 
 rm -f "$t/role"
 run >"$t/out"
-[[ ! -e $t/boot.log ]] || fail "smartroom started macOS"
+[[ ! -e $t/boot.log && ! -e $t/systemctl.log ]] || fail "smartroom started macOS"
 grep -q 'smartroom, staying' "$t/out" || fail "smartroom did not stay: $(cat "$t/out")"
 python3 -c 'import json,sys; d=json.load(open(sys.argv[1])); assert d["mode"]=="smartroom" and d["trips"]==[]' "$t/state.json"
 echo "ok - smartroom stays and remembers the mode"
 
 printf '%s\n' '{"mode":"zoom-rooms"}' >"$t/body"
 run >"$t/out"
-[[ $(cat "$t/boot.log") == "macos --once --reboot" ]] || fail "zoom-rooms boot: $(cat "$t/boot.log" 2>/dev/null)"
+[[ $(cat "$t/boot.log") == "macos --once" ]] || fail "zoom-rooms boot: $(cat "$t/boot.log" 2>/dev/null)"
+[[ $(cat "$t/systemctl.log") == "reboot" ]] || fail "zoom-rooms reboot: $(cat "$t/systemctl.log" 2>/dev/null)"
 python3 -c 'import json,sys; d=json.load(open(sys.argv[1])); assert d["trips"]==[1000]' "$t/state.json"
 [[ ! -e $t/alert ]] || fail "a first trip left an alert"
 echo "ok - zoom-rooms starts macOS once"
 
-touch "$t/fail"
-NOW=1100 run >"$t/out"
-[[ $(cat "$t/boot.log") == "macos --once --reboot" ]] || fail "cached mode did not start macOS"
-python3 -c 'import json,sys; d=json.load(open(sys.argv[1])); assert d["trips"]==[1000,1100]' "$t/state.json"
-echo "ok - a start with no server uses the last mode"
+# Boot race: cached mode is zoom-rooms, server changed to smartroom, network comes
+# up on the second try -> must wait and stay on SmartRoom Firmware, not bounce.
+printf '%s\n' '{"mode":"smartroom"}' >"$t/body"
+echo 1 >"$t/fail-times"
+WAIT=5 RETRY=1 NOW=1050 run >"$t/out" 2>"$t/err"
+[[ ! -e $t/boot.log && ! -e $t/systemctl.log ]] || fail "transient network failure bounced to macOS"
+grep -q 'smartroom, staying' "$t/out" || fail "retry did not settle on smartroom: $(cat "$t/out")"
+(( $(wc -l <"$t/urls") == 2 )) || fail "expected 2 curl attempts, got $(wc -l <"$t/urls")"
+rm -f "$t/fail-times"
+echo "ok - boot retries until the network comes up instead of bouncing on stale cache"
 
+# Put cached mode back to zoom-rooms, then test a real server outage.
+printf '%s\n' '{"mode":"zoom-rooms"}' >"$t/body"
+NOW=1060 run >/dev/null
+touch "$t/fail"
+NOW=1100 run >"$t/out" 2>"$t/err"
+[[ $(cat "$t/boot.log") == "macos --once" && $(cat "$t/systemctl.log") == "reboot" ]] || fail "cached mode did not start macOS"
+grep -q 'server unreachable' "$t/err" || fail "outage did not log curl reason: $(cat "$t/err")"
+python3 -c 'import json,sys; d=json.load(open(sys.argv[1])); assert d["trips"]==[1000,1060,1100]' "$t/state.json"
+echo "ok - a start with no server logs why and uses the last mode"
+
+# Failed smartroom-boot-os must not burn a trip or reboot.
 rm -f "$t/fail"
-NOW=1200 run >/dev/null
+python3 -c 'import json; json.dump({"mode":"zoom-rooms","trips":[1000]}, open("'"$t"'/state.json","w"))'
+touch "$t/boot-fail"
+if NOW=1150 run >"$t/out" 2>"$t/err"; then fail "boot failure exited 0"; fi
+[[ ! -e $t/systemctl.log ]] || fail "boot failure still rebooted"
+python3 -c 'import json,sys; d=json.load(open(sys.argv[1])); assert d["trips"]==[1000]' "$t/state.json"
+rm -f "$t/boot-fail"
+echo "ok - a failed smartroom-boot-os does not burn a trip or reboot"
+
 python3 -c 'import json; json.dump({"mode":"zoom-rooms","trips":[1000,1100,1200]}, open("'"$t"'/state.json","w"))'
 NOW=1300 run >"$t/out"
-[[ ! -e $t/boot.log ]] || fail "a fourth trip started macOS"
+[[ ! -e $t/boot.log && ! -e $t/systemctl.log ]] || fail "a fourth trip started macOS"
 grep -q 'held after 3 trips' "$t/out" || fail "hold message: $(cat "$t/out")"
 python3 -c 'import json,sys; d=json.load(open(sys.argv[1])); assert d["held"] is True and d["trips"]==3' "$t/alert"
 echo "ok - three trips in an hour stay and leave an alert"
 
 NOW=4600 run >"$t/out"
-[[ $(cat "$t/boot.log") == "macos --once --reboot" ]] || fail "an old trip still held the room"
+[[ $(cat "$t/boot.log") == "macos --once" && $(cat "$t/systemctl.log") == "reboot" ]] || fail "an old trip still held the room"
 echo "ok - a trip older than an hour no longer counts"
+
+# snake_case keys and hostname fallback match room-controller config.py.
+printf '%s\n' '{"server_url":"http://rooms.example"}' >"$t/cfg-alt"
+printf '%s\n' '{"mode":"smartroom"}' >"$t/body"
+CFG=$t/cfg-alt HOST_OVERRIDE=room-2 NOW=4700 run >"$t/out"
+grep -qx 'http://rooms.example/api/rooms/room-2/config' "$t/urls" || fail "hostname fallback url: $(cat "$t/urls" 2>/dev/null)"
+echo "ok - reads snake_case server_url and falls back to hostname when roomId is omitted"
 
 printf '%s\n' test >"$t/role"
 NOW=9000 run >"$t/out"
-[[ ! -e $t/boot.log ]] || fail "a test unit started macOS"
+[[ ! -e $t/boot.log && ! -e $t/systemctl.log ]] || fail "a test unit started macOS"
 grep -q 'test unit' "$t/out" || fail "test unit: $(cat "$t/out")"
 echo "ok - a test unit stays"
 
@@ -83,4 +139,7 @@ echo "ok - smartroom clears the alert"
 if run --nope >/dev/null 2>"$t/err"; then fail "a bad argument was accepted"; fi
 grep -q usage "$t/err" || fail "bad argument: $(cat "$t/err")"
 grep -q '^(( EUID == 0 )) || die "run as root"$' "$here/../smartroom-room-mode" || fail "the root check moved"
-echo "ok - usage, and the root check stays in the script"
+grep -q '^Before=smartroom-controller.service$' "$here/../smartroom-room-mode.service" || fail "unit does not run before smartroom-controller"
+grep -q 'NetworkManager.service' "$here/../smartroom-room-mode.service" || fail "unit does not order after NetworkManager"
+grep -q 'install -d -m0750 "\$pkgdir/etc/sudoers.d"' "$here/../../smartroom/pkgbuilds/smartroom-boot-os/PKGBUILD" || fail "PKGBUILD does not set 0750 on /etc/sudoers.d"
+echo "ok - usage, root check, systemd ordering, and sudoers.d mode"
