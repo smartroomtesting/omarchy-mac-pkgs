@@ -36,7 +36,10 @@ prepare() {
   cp -a "$srcdir/omarchy-mac-pkgs/omarchy-mac-boot" "$srcdir/boot"
   patch -d "$srcdir/boot" -Np2 <"$srcdir/user4k.patch"
   [[ $(git -C "$srcdir/omarchy-mac-pkgs" rev-parse HEAD) == "$_commit" ]]
-  [[ $(TZ=UTC0 git -C "$srcdir/omarchy-mac-pkgs" show -s --format=%cd --date=format-local:%Y%m%d HEAD) == "$pkgver" ]]
+  local d dt
+  d=$(TZ=UTC0 git -C "$srcdir/omarchy-mac-pkgs" show -s --format=%cd --date=format-local:%Y%m%d HEAD)
+  dt=$(TZ=UTC0 git -C "$srcdir/omarchy-mac-pkgs" show -s --format=%cd --date=format-local:%Y%m%d.%H%M%S HEAD)
+  [[ $pkgver == "$dt" || $pkgver == "$d" ]]
 }
 
 check() {
