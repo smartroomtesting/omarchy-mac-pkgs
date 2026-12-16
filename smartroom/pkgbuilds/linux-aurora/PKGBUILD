@@ -1,7 +1,7 @@
 # smartroomtesting/linux smartroom/edge-kernel-3 (fix/ws8 commit below). The only place
 # the kernel commit is named. A different commit also needs a new _aurorarel, or
 # pacman sees no update.
-_commit=7149d1ac27bf522f1996e9bac69d9daaac04b5ae
+_commit=4375204d126558a68fa4548accc8819a75a33fb3
 
 # AArch64 Apple Silicon (Aurora Silicon)
 # Based on the asahi-alarm linux-asahi package by Jos Dehaes and Matthias Kurz.
@@ -18,8 +18,10 @@ _commit=7149d1ac27bf522f1996e9bac69d9daaac04b5ae
 # J475c enable, which leaves the encoders' auxiliary DMA blocks disabled) on
 # aurora-silicon integration/aurora, plus the J475c SMC sensor tree
 # (smc/j475c-sensors), the apple-ave sysfs usage counter (ave/usage-counter),
-# and the J475c dcpext2/dcpext3 three-display device-tree wiring (m2_dcpext2 and
-# m2_dcpext3 routed across typec0-3 and kept disabled for aura firmware gating).
+# the J475c dcpext2/dcpext3 three-display device-tree wiring (m2_dcpext2 and
+# m2_dcpext3 routed across typec0-3 and kept disabled for aura firmware gating),
+# per-node aurora,ave-{text,data}-crc32 DT support, and the warm-reboot
+# dwc3-apple / phy-apple-atc USB3 RxDetect|PR fix.
 # That base already has the AQC113 own-address filter.
 # This package does not build the omarchy-pkgs#3025 pin (omacom/linux-aurora
 # carry/edgeB-7.3): cherry-picking the encoder commits onto it conflicted in
@@ -31,7 +33,7 @@ _commit=7149d1ac27bf522f1996e9bac69d9daaac04b5ae
 # 7.3.0-${_aurorarel}-${pkgrel}-ARCH. The default job count is 3, for a
 # 15 GiB build host.
 _auroraver=7.3.0
-_aurorarel=0sredge4
+_aurorarel=0sredge5
 pkgrel=1
 
 # The GPU driver is named "aurora". Omarchy's edge channel ships mesa-aurora

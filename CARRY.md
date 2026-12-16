@@ -18,9 +18,11 @@ main plus the hand-off of both t6021 encoders' firmware) and `linux-aurora`
 `smartroom/edge-kernel-3`: the Aurora encoder stack of `ave/t6021-j475c` on
 aurora-silicon `integration/aurora`, J475c auxiliary DMA blocks left
 disabled, plus the J475c SMC sensor tree from `smc/j475c-sensors`, the
-apple-ave sysfs usage counter from `ave/usage-counter`, and the J475c
-`dcpext2`/`dcpext3` three-display device-tree wiring (`7.3.0.aurora0sredge4-1`,
-commit `7149d1ac27bf522f1996e9bac69d9daaac04b5ae`)). Each commit is named once,
+apple-ave sysfs usage counter from `ave/usage-counter`, the J475c
+`dcpext2`/`dcpext3` three-display device-tree wiring, per-node
+`aurora,ave-{text,data}-crc32` DT properties, and the warm-reboot
+`dwc3-apple`/`phy-apple-atc` USB3 `RxDetect|PR` fix (`7.3.0.aurora0sredge5-1`,
+commit `4375204d126558a68fa4548accc8819a75a33fb3`)). Each commit is named once,
 as `_commit` at the top of its PKGBUILD; the aura qualification record gets it
 from there. Both are signed into the SmartRoom repo in place of the channel
 packages. See [smartroom/docs/carried-packages.md](smartroom/docs/carried-packages.md)
@@ -47,7 +49,7 @@ PKGBUILD.
 
 | Package | Source we build | Why not the channel's | Drop when |
 | --- | --- | --- | --- |
-| `linux-aurora` 7.3 | smartroomtesting/linux `smartroom/edge-kernel-3` `7149d1ac` (`smartroom/pkgbuilds/linux-aurora`) | The edge channel is still 7.2.11; the t6021 encoder stack, the J475c SMC sensor tree, the apple-ave usage counter, and the J475c `dcpext2`/`dcpext3` three-display wiring are not upstream | Omarchy's edge channel publishes 7.3 (edgeB2) with the encoder stack, and our sensor, counter, and display patches are upstream or dropped |
+| `linux-aurora` 7.3 | smartroomtesting/linux `smartroom/edge-kernel-3` `4375204d` (`smartroom/pkgbuilds/linux-aurora`) | The edge channel is still 7.2.11; the t6021 encoder stack, the J475c SMC sensor tree, the apple-ave usage counter, the J475c `dcpext2`/`dcpext3` three-display wiring, per-node `aurora,ave-{text,data}-crc32` DT properties, and the warm-reboot `dwc3-apple`/`phy-apple-atc` USB3 fix are not upstream | Omarchy's edge channel publishes 7.3 (edgeB2) with the encoder stack, and our sensor, counter, display, and USB3 fixes are upstream or dropped |
 | `aura` | smartroomtesting/aura `0f591198` (`smartroom/pkgbuilds/aura`) | The channel ships m1n1-aurora, not aura, and not the t6021 encoder firmware hand-off | Omarchy publishes aura as the Mac boot loader with the t6021 hand-off |
 | `chromium-smartroom` 158 | Arch Linux ARM's chromium PKGBUILD plus `sr-0001`..`sr-0016` (`smartroom/pkgbuilds/chromium-smartroom`; `BUILT` names the package the image pins) | Omarchy's Chromium has no direct V4L2 decode and encode for AVD and AVE | Omarchy's Chromium carries V4L2 decode and encode for AVD/AVE (the `sr-0001`..`sr-0007` changes are prepared for Chromium main) |
 | `v4l2loopback-aurora` | Upstream v4l2loopback `v0.15.4` against our `linux-aurora-headers` (`smartroom/pkgbuilds/v4l2loopback-aurora`) | A prebuilt module for exactly our kernel (the room's network camera, `/dev/video30`); the channel has none for it | Never as a patch; rebuilt with every `linux-aurora` build |
