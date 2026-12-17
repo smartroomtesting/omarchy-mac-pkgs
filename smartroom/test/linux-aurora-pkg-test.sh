@@ -16,7 +16,7 @@ fail() { echo "FAIL linux-aurora-pkg: $*" >&2; exit 1; }
   source "$pkgbuild"
   [[ $_commit =~ ^[0-9a-f]{40}$ ]] || fail "_commit is not a 40-hex hash: $_commit"
   [[ $_auroraver == 7.3.0 ]] || fail "unexpected _auroraver: $_auroraver"
-  [[ $_aurorarel =~ ^0sredge[0-9]+$ ]] || fail "unexpected _aurorarel: $_aurorarel"
+  [[ $_aurorarel =~ ^[0-9]+\.sredge[0-9]+$ ]] || fail "unexpected _aurorarel: $_aurorarel"
   [[ $pkgver == "${_auroraver}.aurora${_aurorarel}" ]] || fail "pkgver mismatch: $pkgver"
   [[ ${source[*]} == *"https://github.com/smartroomtesting/linux.git#commit=${_commit}"* ]] ||
     fail "source does not pin smartroomtesting/linux commit $_commit"
@@ -36,21 +36,18 @@ fail() { echo "FAIL linux-aurora-pkg: $*" >&2; exit 1; }
   done
 
   if command -v vercmp >/dev/null 2>&1; then
-    (( $(vercmp "${pkgver}-${pkgrel}" "7.3.0.aurora0sredge3-1") > 0 )) ||
-      fail "${pkgver}-${pkgrel} must sort above 7.3.0.aurora0sredge3-1"
-    (( $(vercmp "${pkgver}-${pkgrel}" "7.3.0.aurora1-1") < 0 )) ||
-      fail "${pkgver}-${pkgrel} must sort below 7.3.0.aurora1-1"
+    (( $(vercmp "${pkgver}-${pkgrel}" "7.3.0.aurora18-2") > 0 )) ||
+      fail "${pkgver}-${pkgrel} must sort above 7.3.0.aurora18-2"
+    (( $(vercmp "${pkgver}-${pkgrel}" "7.3.0.aurora19-1") < 0 )) ||
+      fail "${pkgver}-${pkgrel} must sort below 7.3.0.aurora19-1"
   fi
 )
 
 [[ -f $proc ]] || fail "missing process doc: $proc"
 for link in \
-  "https://github.com/aurora-silicon/linux/pull/2373" \
-  "https://github.com/aurora-silicon/linux/pull/2376" \
-  "https://github.com/aurora-silicon/linux/pull/1149" \
-  "https://github.com/omacom/linux-aurora/pull/5" \
-  "https://github.com/omacom/linux-aurora/pull/467" \
-  "https://github.com/omacom/omarchy-pkgs/pull/3025"
+  "https://github.com/aurora-silicon/linux/pull/6698" \
+  "https://github.com/aurora-silicon/linux/pull/6686" \
+  "https://github.com/omacom/omarchy-pkgs/pull/5927"
 do
   grep -Fq "$link" "$proc" || fail "carried-packages.md missing upstream PR link: $link"
 done
