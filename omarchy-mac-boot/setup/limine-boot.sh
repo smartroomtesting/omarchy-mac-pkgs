@@ -112,7 +112,7 @@ TARGET_OS_NAME="$os_name"
 ENABLE_UKI=yes
 CUSTOM_UKI_NAME="omarchy"
 FIND_BOOTLOADERS=no
-KERNEL_CMDLINE[default]=""
+KERNEL_CMDLINE[default]+=""
 CONF
   printf 'ESP_PATH="%s"\nBOOT_ORDER="%s, *, *fallback, Snapshots"\n' "$esp" "$kernel" |
     sudo tee -a "$limine_default" >/dev/null || limine_boot_fail "cannot finish Limine defaults"
@@ -120,7 +120,7 @@ CONF
   cmdline_command=$(command -v omarchy-mac-limine-cmdline) || limine_boot_fail "the command-line helper is missing"
   sudo ln -sfn "$cmdline_command" "$boot_hooks_dir/20-omarchy-mac-cmdline" || limine_boot_fail "cannot install the command-line hook"
   sudo omarchy-mac-limine-cmdline || limine_boot_fail "could not derive the kernel command line"
-  sudo grep -q '^KERNEL_CMDLINE\[default\]="root=UUID=' "$limine_default" || limine_boot_fail "no root= in the derived command line"
+  sudo grep -Eq '^KERNEL_CMDLINE\[default\]\+?="root=UUID=' "$limine_default" || limine_boot_fail "no root= in the derived command line"
 
   # The entry tool keys history by machine-id. Discard foreign history only
   # after a successful replacement; installer ESP:/omarchy staging survives.
@@ -141,8 +141,8 @@ CONF
   # setup and factory reset all find it as this machine's own entry.
   if (( menu_is_ours )) && [[ -z $stale_ids && $machine_id =~ ^[0-9a-f]{32}$ ]]; then
     sudo awk -v id="$machine_id" -v name="$os_name" '
-      { print }
-      !keyed && ($0 == "/" name || $0 == "/+" name) { print "comment: machine-id=" id; keyed = 1 }
+      { print; line = $0; sub(/[[:space:]]+$/, "", line) }
+      !keyed && (line == "/" name || line == "/+" name) { print "comment: machine-id=" id; keyed = 1 }
     ' "$esp/limine.conf" >"$limine_backup/keyed" || limine_boot_fail "cannot key the menu to this machine"
     sudo install -m600 "$limine_backup/keyed" "$esp/limine.conf" || limine_boot_fail "cannot write the keyed menu"
   fi

@@ -18,11 +18,13 @@ done
 # The builder may be an Aurora room. user4k is covered in apple-grub-console-test.
 cat >"$test_tmp/bin/omarchy-mac-kernel" <<'STUB'
 #!/bin/bash
-printf '%s\n' linux-asahi
+printf '%s\n' "${TEST_KERNEL:-linux-asahi}"
 STUB
 chmod +x "$test_tmp/bin"/*
 export PATH="$test_tmp/bin:$ROOT/bin:$PATH"
 export OMARCHY_GRUB_DEFAULT="$test_tmp/grub" OMARCHY_GRUB_CONSOLE_PENDING="$test_tmp/state/pending"
+export OMARCHY_CRYPTTAB_INITRAMFS="$test_tmp/crypttab.initramfs" OMARCHY_CRYPTTAB="$test_tmp/crypttab"
+export OMARCHY_DEVICE_TREE_COMPATIBLE="$test_tmp/compatible"
 export OMARCHY_MKINITCPIO_CONF_DIR="$test_tmp/mkinitcpio.conf.d" OMARCHY_MKINITCPIO_PRESET_DIR="$test_tmp/presets"
 export OMARCHY_MKINITCPIO_KERNEL=linux-asahi
 export OMARCHY_MAC_HEADLESS_MARKER="$test_tmp/headless"
@@ -66,4 +68,13 @@ pass "an encrypted root keeps the wait without a timeout"
 seed 'rootflags=subvol=@'
 OMARCHY_MAC_HEADLESS_DEVICE_TIMEOUT=30 run
 [[ $(cmdline) == 'rootflags=subvol=@,x-systemd.device-timeout=30' ]] || fail "timeout override: $(cmdline)"
+
+# panic=10 stays on GRUB_CMDLINE_LINUX_DEFAULT when Aurora turns user4k on.
+printf 'GRUB_VIDEO_BACKEND="efi_gop"\nGRUB_CMDLINE_LINUX="zswap.enabled=0 rootfstype=btrfs rootflags=x-systemd.device-timeout=60"\nGRUB_CMDLINE_LINUX_DEFAULT="quiet splash panic=10"\n' >"$test_tmp/grub"
+TEST_KERNEL=linux-aurora run
+grep -Fxq 'GRUB_CMDLINE_LINUX="zswap.enabled=0 rootfstype=btrfs rootflags=x-systemd.device-timeout=60 user4k=on"' "$test_tmp/grub" ||
+  fail "user4k joins the headless root wait" "$(cat "$test_tmp/grub")"
+grep -Fxq 'GRUB_CMDLINE_LINUX_DEFAULT="quiet splash panic=10"' "$test_tmp/grub" ||
+  fail "user4k leaves panic=10 on the default line" "$(cat "$test_tmp/grub")"
+pass "user4k leaves panic=10 on the default line"
 echo "PASS headless-device-wait"

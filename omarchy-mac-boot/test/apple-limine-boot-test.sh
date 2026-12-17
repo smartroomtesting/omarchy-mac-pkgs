@@ -54,7 +54,7 @@ printf 'UKI\n' >"$TEST_ESP/EFI/Linux/omarchy_linux-aurora.efi"
 # wins. yes appends a 128-hex blake2-shaped suffix; anything else leaves the
 # path bare, which is what a room must boot.
 if ! grep -q '^/+Omarchy' "$TEST_ESP/limine.conf"; then
-  cmdline=$(sed -n 's/^KERNEL_CMDLINE\[default\]="\(.*\)"$/\1/p' "$TEST_LIMINE_DEFAULT")
+  cmdline=$(sed -n 's/^KERNEL_CMDLINE\[default\]+\{0,1\}="\(.*\)"$/\1/p' "$TEST_LIMINE_DEFAULT")
   root=$(dirname "$TEST_LIMINE_DEFAULT")
   verify=
   take() {
@@ -62,7 +62,7 @@ if ! grep -q '^/+Omarchy' "$TEST_ESP/limine.conf"; then
     local line
     line=$(sed -n 's/^ENABLE_VERIFICATION=//p' "$1" | tail -n 1)
     line=${line#\"}; line=${line%\"}
-    [[ -n $line ]] && verify=$line
+    if [[ -n $line ]]; then verify=$line; fi
   }
   take "$root/limine-entry-tool.conf"
   if [[ -d $root/limine-entry-tool.d ]]; then
@@ -193,7 +193,7 @@ grep -Fxq "TARGET=\"$test_tmp/boot/grub/grub-aa64.efi\"" "$etc/update-grub" || f
 [[ $(cat "$test_tmp/boot/grub/grub-aa64.efi") == "GRUB image" ]] || fail "update-grub wrote its image to the unused target"
 [[ ! -e $esp/EFI/BOOT/grub-aa64.efi ]] || fail "no GRUB image is left on the ESP"
 [[ $(cat "$esp/EFI/BOOT/BOOTAA64.EFI") == "LIMINE v1" ]] || fail "Limine takes the U-Boot slot"
-grep -Fxq 'KERNEL_CMDLINE[default]="root=UUID=root-uuid rw rootflags=subvol=@,x-systemd.device-timeout=0 quiet splash"' "$etc/limine" ||
+grep -Fxq 'KERNEL_CMDLINE[default]+="root=UUID=root-uuid rw rootflags=subvol=@,x-systemd.device-timeout=0 quiet splash"' "$etc/limine" ||
   fail "the Limine command line is derived from GRUB's defaults" "$(cat "$etc/limine")"
 grep -Fxq 'BOOT_ORDER="linux-aurora, *, *fallback, Snapshots"' "$etc/limine" && grep -Fxq 'ENABLE_UKI=yes' "$etc/limine" ||
   fail "the Limine defaults name the kernel entry first and build a UKI"
@@ -279,7 +279,7 @@ diff <(sed '/^comment: machine-id=/d' "$esp/limine.conf") "$test_tmp/image-menu"
 [[ $(grep -A1 '^/+Omarchy$' "$esp/limine.conf" | tail -n 1) == "comment: machine-id=$(cat "$etc/machine-id")" ]] ||
   fail "the image's entry is keyed to this Mac" "$(cat "$esp/limine.conf")"
 [[ $(grep -c '^comment: machine-id=' "$esp/limine.conf") == 1 ]] || fail "the entry is keyed once" "$(cat "$esp/limine.conf")"
-grep -q '^KERNEL_CMDLINE\[default\]="root=UUID=root-uuid ' "$etc/limine" || fail "the rebuild's command line is derived" "$(cat "$etc/limine")"
+grep -q '^KERNEL_CMDLINE\[default\]+="root=UUID=root-uuid ' "$etc/limine" || fail "the rebuild's command line is derived" "$(cat "$etc/limine")"
 [[ $(cat "$esp/EFI/BOOT/BOOTAA64.EFI") == "LIMINE v2" ]] || fail "Limine keeps the U-Boot slot"
 pass "under deferred hardware setup the leaf keys the image's entry and leaves the one UKI build to the end"
 
@@ -425,6 +425,18 @@ if run; then fail "success without matching EFI bytes is refused"; fi
 [[ $(cat "$esp/EFI/BOOT/BOOTAA64.EFI") == "previous-efi" ]] || fail "false-success rollback retains the prior loader"
 pass "successful activation requires actual packaged EFI bytes"
 
+# The setup's check that the derived line names the root filesystem takes the
+# += line the helper writes and an older = line alike.
+check=$(sed -n "s/^  sudo grep -Eq \('[^']*'\) \"\$limine_default\".*no root= in the derived command line.*/\1/p" "$ROOT/setup/limine-boot.sh")
+[[ -n $check ]] || fail "the setup's root= check is found"
+for form in '+=' '='; do
+  printf 'ESP_PATH="/boot/efi"\nKERNEL_CMDLINE[default]%s"root=UUID=root-uuid rw quiet"\n' "$form" >"$test_tmp/forms"
+  eval "grep -Eq $check \"\$test_tmp/forms\"" || fail "the root= check accepts the $form form"
+done
+printf 'KERNEL_CMDLINE[default]+="rw quiet"\n' >"$test_tmp/forms"
+! eval "grep -Eq $check \"\$test_tmp/forms\"" || fail "the root= check refuses a line without root=UUID="
+pass "the setup's root= check takes both the += and = forms"
+
 # The image's built configuration, then the real first-boot leaf (which runs
 # the real command-line helper and the real deploy). The case above left a
 # deploy that succeeds without copying; put the real one back. /etc/limine-entry-tool.conf
@@ -465,11 +477,11 @@ printf '#!/bin/bash\nprintf "systemd\\n"\n' >"$stub_bin/omarchy-mac-initramfs-ho
 printf '#!/bin/bash\necho "omarchy-mac-boot-update" >>"$TEST_CALLS"\n' >"$stub_bin/omarchy-mac-boot-update"
 chmod +x "$stub_bin/omarchy-mac-initramfs-hooks" "$stub_bin/omarchy-mac-boot-update"
 # setup-boot runs the console leaf first. The device wait is already on the
-# line, so this changes nothing and must not drop panic=10. The packaged
-# user4k.patch adds user4k=on when the kernel is linux-aurora and then
-# rebuilds boot files. This invocation has no update-grub environment, so
-# report Asahi here. Aurora's user4k cases, including panic=10 staying on
-# the default line, are in apple-grub-console-test.sh.
+# line, so this changes nothing and must not drop panic=10. With linux-aurora
+# grub-console.sh adds user4k=on and rebuilds boot files; this invocation has
+# no update-grub environment, so report Asahi here. Aurora's user4k cases
+# (including panic=10 staying on the default line) are in apple-grub-console-test.sh
+# and headless-device-wait-test.sh.
 printf '#!/bin/bash\nprintf "linux-asahi\\n"\n' >"$stub_bin/omarchy-mac-kernel"
 PATH="$stub_bin:$PATH" TEST_CALLS="$calls" OMARCHY_GRUB_DEFAULT="$etc/grub" \
   OMARCHY_GRUB_CONSOLE_PENDING="$test_tmp/no-such-pending" \
@@ -491,7 +503,7 @@ cmp -s "$etc/limine-entry-tool.d/zz-smartroomcontroller-firmware.conf" "$test_tm
   fail "first boot rewrote the checksum drop-in"
 ! grep -q '^ENABLE_VERIFICATION=' "$etc/limine" || fail "first boot put ENABLE_VERIFICATION back into /etc/default/limine" "$(cat "$etc/limine")"
 grep -qx 'TARGET_OS_NAME="SmartRoom Firmware"' "$etc/limine" || fail "first boot dropped the OS name" "$(cat "$etc/limine")"
-grep -Eq 'KERNEL_CMDLINE\[default\]="[^"]*(^|[[:space:]])panic=10([[:space:]"]|$)' "$etc/limine" ||
+grep -Eq 'KERNEL_CMDLINE\[default\]\+?="[^"]*(^|[[:space:]])panic=10([[:space:]"]|$)' "$etc/limine" ||
   fail "the derived UKI command line lost panic=10" "$(grep KERNEL_CMDLINE "$etc/limine")"
 ! grep -qE '^ *[a-z_]*path: .*#[0-9a-f]{128}' "$esp/limine.conf" ||
   fail "first boot added a file checksum to the menu" "$(cat "$esp/limine.conf")"
