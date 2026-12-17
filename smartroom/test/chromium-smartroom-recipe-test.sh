@@ -28,16 +28,20 @@ fi
 
 # The shared libraries it links are declared, from the package's own NEEDED entries
 # (soname-depends record NEEDED), not by hand; makepkg versions them, so a provider
-# with another soname (simdutf .so.37 for a build that linked .so.36) is refused.
+# with another soname is refused. Codec libraries stay bundled, so libsimdutf.so
+# is not a dependency.
 [[ -f $recipe/NEEDED && -x $recipe/soname-depends ]] || fail "the recipe needs NEEDED and soname-depends"
 record_sha=$(sed -n '1s/.*(\([0-9a-f]\{64\}\))$/\1/p' "$recipe/NEEDED")
 [[ $record_sha == "$(built package_sha256)" ]] || fail "NEEDED is not the record of the shipped package ($record_sha)"
 declared=$(cd "$recipe" && bash -c 'source ./PKGBUILD >/dev/null 2>&1; printf "%s\n" "${_soname_depends[@]}"' | sort)
 derived=$("$recipe/soname-depends" --names "$recipe/NEEDED")
-[[ -n $derived && $declared == "$derived" ]] || fail "PKGBUILD's _soname_depends is not NEEDED's list:"$'\n'"$(diff <(echo "$declared") <(echo "$derived"))"
-grep -qx libsimdutf.so <<<"$declared" || fail "libsimdutf.so must be declared"
-(cd "$recipe" && bash -c 'source ./PKGBUILD >/dev/null 2>&1; printf "%s\n" "${depends[@]}"') | grep -qx 'libsimdutf.so' ||
-  fail "_soname_depends must be in depends"
+[[ -n $declared && -n $derived && $declared == "$derived" ]] || fail "PKGBUILD's _soname_depends is not NEEDED's list:"$'\n'"$(diff <(echo "$declared") <(echo "$derived"))"
+grep -qx libsimdutf.so <<<"$declared" && fail "libsimdutf.so is bundled and must not be declared"
+depends_list=$(cd "$recipe" && bash -c 'source ./PKGBUILD >/dev/null 2>&1; printf "%s\n" "${depends[@]}"')
+while IFS= read -r soname; do
+  grep -qx "$soname" <<<"$depends_list" || fail "$soname from _soname_depends is not in depends"
+done <<<"$declared"
+grep -qx libsimdutf.so <<<"$depends_list" && fail "libsimdutf.so must not be in depends"
 echo "ok - the $(wc -l <<<"$declared") shared libraries it links are declared (from NEEDED)"
 
 # Local sources (no "::" rename and no URL) against their sums, in order.

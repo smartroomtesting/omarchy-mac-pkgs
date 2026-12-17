@@ -1,0 +1,176 @@
+name: Build heavy SmartRoom packages
+
+# Manual only. Builds heavy ARM64 packages (chromium-smartroom, linux-aurora +
+# v4l2loopback-aurora) inside /var/lib/srbuild/chroot on the home Mac Studio
+# (home-studio-heavy) and pushes built packages directly to the build server via
+# /usr/local/bin/srbuild-push-pkg. Built packages are NEVER uploaded to GitHub.
+
+on:
+  workflow_dispatch:
+    inputs:
+      target:
+        description: Package target to build
+        type: choice
+        default: chromium-smartroom
+        options:
+          - chromium-smartroom
+          - linux-aurora
+          - all
+      push_to_server:
+        description: Push built packages directly to the build server build-inputs
+        type: boolean
+        default: true
+      jobs:
+        description: Parallel build jobs (1..12 on M2 Max Studio)
+        type: string
+        default: "10"
+      sync_chroot:
+        description: Run pacman -Syu inside /var/lib/srbuild/chroot before building
+        type: boolean
+        default: false
+
+permissions:
+  contents: read
+
+concurrency:
+  group: home-studio-heavy-build
+  cancel-in-progress: false
+
+defaults:
+  run:
+    shell: bash -euo pipefail {0}
+
+jobs:
+  build:
+    name: Build ${{ inputs.target }} on home-studio-heavy
+    runs-on: [self-hosted, Linux, ARM64, home-studio-heavy]
+    timeout-minutes: 720
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
+        with:
+          clean: true
+          persist-credentials: false
+
+      - name: Validate inputs and build environment
+        env:
+          JOBS: ${{ inputs.jobs }}
+          SYNC_CHROOT: ${{ inputs.sync_chroot }}
+        run: |
+          if [[ ! "$JOBS" =~ ^([1-9]|1[0-2])$ ]]; then
+            echo "::error::jobs must be an integer between 1 and 12 (got '$JOBS')"
+            exit 1
+          fi
+          test -x /usr/local/sbin/srbuild-nspawn
+          test -x /usr/local/bin/srbuild-push-pkg
+          if [[ "$SYNC_CHROOT" == "true" ]]; then
+            sudo /usr/local/sbin/srbuild-nspawn --sync-chroot
+          fi
+
+      - name: Build chromium-smartroom
+        if: inputs.target == 'chromium-smartroom' || inputs.target == 'all'
+        env:
+          JOBS: ${{ inputs.jobs }}
+          PUSH_TO_SERVER: ${{ inputs.push_to_server }}
+        run: |
+          WORKDIR="/var/lib/srbuild/work/chromium-smartroom"
+          mkdir -p "$WORKDIR/pkgdest" "$WORKDIR/srcdest"
+          rm -rf "$WORKDIR/recipe"
+          cp -a smartroom/pkgbuilds/chromium-smartroom "$WORKDIR/recipe"
+          rm -f "$WORKDIR/pkgdest"/chromium-smartroom-*.pkg.tar.*
+
+          SRBUILD_CHDIR="$WORKDIR/recipe" sudo /usr/local/sbin/srbuild-nspawn \
+            /usr/bin/env \
+              PKGDEST="$WORKDIR/pkgdest" \
+              SRCDEST="$WORKDIR/srcdest" \
+              NINJAFLAGS="-j${JOBS}" \
+              MAKEFLAGS="-j${JOBS}" \
+              SR_RUST_SYSROOT="/var/lib/srbuild/.rustup/toolchains/1.99.0-aarch64-unknown-linux-gnu" \
+              bash ./build-chromium-smartroom.sh all
+
+          shopt -s nullglob
+          pkgs=("$WORKDIR/pkgdest"/chromium-smartroom-*-aarch64.pkg.tar.*)
+          if (( ${#pkgs[@]} != 1 )); then
+            echo "::error::Expected 1 chromium-smartroom package, found ${#pkgs[@]}"
+            exit 1
+          fi
+          pkg="${pkgs[0]}"
+          pkg_name="$(basename "$pkg")"
+          pkg_sha="$(sha256sum "$pkg" | cut -d' ' -f1)"
+          pkgbuild_sha="$(sha256sum "$WORKDIR/recipe/PKGBUILD" | cut -d' ' -f1)"
+
+          # Compute soname-depends inside the exact build chroot
+          SRBUILD_CHDIR="$WORKDIR/recipe" sudo /usr/local/sbin/srbuild-nspawn \
+            bash ./soname-depends "$pkg" > "$WORKDIR/NEEDED.built"
+
+          {
+            echo "## chromium-smartroom"
+            echo ""
+            echo "- \`package=${pkg_name}\`"
+            echo "- \`package_sha256=${pkg_sha}\`"
+            echo "- \`pkgbuild_sha256=${pkgbuild_sha}\`"
+            echo ""
+            echo "### NEEDED (soname-depends)"
+            echo '```'
+            cat "$WORKDIR/NEEDED.built"
+            echo '```'
+          } >> "$GITHUB_STEP_SUMMARY"
+
+          if [[ "$PUSH_TO_SERVER" == "true" ]]; then
+            /usr/local/bin/srbuild-push-pkg prebuilt "$pkg"
+          fi
+
+      - name: Build linux-aurora and v4l2loopback-aurora
+        if: inputs.target == 'linux-aurora' || inputs.target == 'all'
+        env:
+          JOBS: ${{ inputs.jobs }}
+          PUSH_TO_SERVER: ${{ inputs.push_to_server }}
+        run: |
+          WORKDIR="/var/lib/srbuild/work/linux-aurora"
+          mkdir -p "$WORKDIR/pkgdest" "$WORKDIR/srcdest"
+          rm -rf "$WORKDIR/linux-aurora" "$WORKDIR/v4l2loopback-aurora"
+          cp -a smartroom/pkgbuilds/linux-aurora "$WORKDIR/linux-aurora"
+          cp -a smartroom/pkgbuilds/v4l2loopback-aurora "$WORKDIR/v4l2loopback-aurora"
+          rm -f "$WORKDIR/pkgdest"/linux-aurora-*.pkg.tar.* "$WORKDIR/pkgdest"/v4l2loopback-aurora-*.pkg.tar.*
+
+          SRBUILD_CHDIR="$WORKDIR/linux-aurora" sudo /usr/local/sbin/srbuild-nspawn \
+            /usr/bin/env \
+              PKGDEST="$WORKDIR/pkgdest" \
+              SRCDEST="$WORKDIR/srcdest" \
+              MAKEFLAGS="-j${JOBS}" \
+              AURORA_JOBS="${JOBS}" \
+              makepkg --nodeps --noconfirm --force
+
+          shopt -s nullglob
+          hdrs=("$WORKDIR/pkgdest"/linux-aurora-headers-*-aarch64.pkg.tar.*)
+          if (( ${#hdrs[@]} != 1 )); then
+            echo "::error::Expected 1 linux-aurora-headers package, found ${#hdrs[@]}"
+            exit 1
+          fi
+          rm -rf "$WORKDIR/headers-unpack"
+          mkdir -p "$WORKDIR/headers-unpack"
+          bsdtar -xf "${hdrs[0]}" -C "$WORKDIR/headers-unpack"
+          kbuild_dir="$(echo "$WORKDIR/headers-unpack"/usr/lib/modules/*/build)"
+          test -d "$kbuild_dir"
+
+          SRBUILD_CHDIR="$WORKDIR/v4l2loopback-aurora" sudo /usr/local/sbin/srbuild-nspawn \
+            /usr/bin/env \
+              PKGDEST="$WORKDIR/pkgdest" \
+              SRCDEST="$WORKDIR/srcdest" \
+              LINUX_AURORA_PKGBUILD="$WORKDIR/linux-aurora/PKGBUILD" \
+              AURORA_KERNEL_BUILD_DIR="$kbuild_dir" \
+              makepkg --nodeps --noconfirm --force
+
+          {
+            echo "## linux-aurora + v4l2loopback-aurora"
+            echo ""
+            for p in "$WORKDIR/pkgdest"/linux-aurora-*-aarch64.pkg.tar.* "$WORKDIR/pkgdest"/v4l2loopback-aurora-*-aarch64.pkg.tar.*; do
+              echo "- \`$(basename "$p")\` \`$(sha256sum "$p" | cut -d' ' -f1)\`"
+            done
+          } >> "$GITHUB_STEP_SUMMARY"
+
+          if [[ "$PUSH_TO_SERVER" == "true" ]]; then
+            for p in "$WORKDIR/pkgdest"/linux-aurora-*-aarch64.pkg.tar.* "$WORKDIR/pkgdest"/v4l2loopback-aurora-*-aarch64.pkg.tar.*; do
+              /usr/local/bin/srbuild-push-pkg edge-boot "$p"
+            done
+          fi
