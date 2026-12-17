@@ -165,7 +165,13 @@ jobs:
         if: runner.environment == 'github-hosted'
         run: |
           set -euo pipefail
-          command -v fdtoverlay >/dev/null || { sudo apt-get update -qq; sudo apt-get install -y -qq device-tree-compiler; }
+          need=()
+          command -v fdtoverlay >/dev/null || need+=(device-tree-compiler)
+          command -v pacman-conf >/dev/null && command -v vercmp >/dev/null || need+=(pacman-package-manager)
+          if (( ${#need[@]} )); then
+            sudo apt-get update -qq
+            sudo apt-get install -y -qq "${need[@]}"
+          fi
           locale -a | grep -qixE 'en_US\.utf-?8' || sudo locale-gen en_US.UTF-8
           mkdir -p "$RUNNER_TEMP/ci/bin"
           ln -sf "$(command -v bash)" "$RUNNER_TEMP/ci/bin/sh"
