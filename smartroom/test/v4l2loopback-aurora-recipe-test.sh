@@ -1,6 +1,6 @@
 #!/bin/bash
 # The network camera module: pinned upstream source, built for exactly the
-# linux-aurora this repo builds (same release values, exact depends), with LLVM 18,
+# linux-aurora this repo builds (same release values, exact depends), with LLVM 20,
 # and the rebuild-per-kernel step documented.
 set -euo pipefail
 here=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)
@@ -29,15 +29,15 @@ module_values=$(bash -c 'source "$1"; printf "%s %s %s\n" "$_auroraver" "$_auror
     fail "depends does not pin the exact linux-aurora: ${depends[*]}"
   [[ " ${makedepends[*]} " == *" linux-aurora-headers=${_auroraver}.aurora${_aurorarel}-${_aurorapkgrel} "* ]] ||
     fail "makedepends does not pin the exact linux-aurora-headers: ${makedepends[*]}"
-  for tool in clang18 llvm18 lld18; do
-    [[ " ${makedepends[*]} " == *" $tool "* ]] || fail "makedepends lacks $tool (the kernel is built with LLVM 18)"
+  for tool in clang20 llvm20 lld20; do
+    [[ " ${makedepends[*]} " == *" $tool "* ]] || fail "makedepends lacks $tool (the kernel is built with LLVM 20)"
   done
   [[ $pkgver == "${_v4l2ver}_${_auroraver}.aurora${_aurorarel}.${_aurorapkgrel}" ]] || fail "pkgver $pkgver"
   [[ " ${conflicts[*]} " == *" v4l2loopback-dkms "* ]] || fail "must conflict with v4l2loopback-dkms"
   if command -v vercmp >/dev/null 2>&1; then
     # A new kernel or a new upstream release is an upgrade; the old test-only package is older.
     (( $(vercmp "${pkgver}-${pkgrel}" "0.15.4-1") > 0 )) || fail "$pkgver must sort above the test-only 0.15.4-1"
-    (( $(vercmp "${pkgver}-${pkgrel}" "${_v4l2ver}_${_auroraver}.aurora0sredge99.1-1") < 0 )) ||
+    (( $(vercmp "${pkgver}-${pkgrel}" "${_v4l2ver}_${_auroraver}.aurora19.1-1") < 0 )) ||
       fail "a later kernel build must sort above $pkgver"
   fi
 )
@@ -47,12 +47,12 @@ AURORA_KERNEL_BUILD_DIR=/x bash -c 'source "$1"; [[ " ${makedepends[*]} " != *li
 # Auto-derivation: a bumped linux-aurora PKGBUILD updates _kernver, pkgver, and depends automatically.
 tmp_k=$(mktemp)
 trap 'rm -f "$tmp_k"' EXIT
-printf '_auroraver=7.4.0\n_aurorarel=0sredge9\npkgrel=2\n' >"$tmp_k"
+printf '_auroraver=7.4.0\n_aurorarel=18.sredge9\npkgrel=2\n' >"$tmp_k"
 derived=$(LINUX_AURORA_PKGBUILD="$tmp_k" bash -c 'source "$1"; printf "%s|%s|%s\n" "$_kernver" "$pkgver" "${depends[*]}"' _ "$recipe")
-[[ $derived == "7.4.0-0sredge9-2-ARCH|0.15.4_7.4.0.aurora0sredge9.2|linux-aurora=7.4.0.aurora0sredge9-2" ]] ||
+[[ $derived == "7.4.0-18.sredge9-2-ARCH|0.15.4_7.4.0.aurora18.sredge9.2|linux-aurora=7.4.0.aurora18.sredge9-2" ]] ||
   fail "auto-derived values mismatch: $derived"
 
-grep -q 'LLVM="${AURORA_LLVM:-/usr/lib/llvm18/bin/}"' "$recipe" || fail "build does not use /usr/lib/llvm18/bin/"
+grep -q 'LLVM="${AURORA_LLVM:-/usr/lib/llvm20/bin/}"' "$recipe" || fail "build does not use /usr/lib/llvm20/bin/"
 grep -q 'modinfo -F vermagic' "$recipe" || fail "check() does not verify the module's vermagic"
 grep -q 'extra/v4l2loopback.ko' "$recipe" || fail "module path is not usr/lib/modules/KVER/extra/v4l2loopback.ko"
 

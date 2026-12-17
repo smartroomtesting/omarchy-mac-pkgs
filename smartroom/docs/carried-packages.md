@@ -1,39 +1,39 @@
 # Maintained process for SmartRoom carried packages
 
-SmartRoom maintains its own edge-line packages (`linux-aurora`, `aura`,
+SmartRoom maintains its own edge-line packages (`linux-aurora`,
 the network camera module `v4l2loopback-aurora`, and the prebuilt room browser `chromium-smartroom`, alongside the
 boot packages listed in `CARRY.md`) for as long as rooms require patches not yet
 landed in Omarchy's published channel packages. Switching to an upstream Omarchy
 package happens only once that channel package carries every required fix and
-passes Studio qualification.
+passes Studio qualification. (`aura` was retired from this carry once Omarchy's
+`edge` channel shipped `aura 1.0.0b21.r69.g8785b07e-1` with T6021 encoder and
+display hand-off upstream.)
 
 ## 1. What we carry and why
 
 | Package | Repo / Branch | Carried changes and why | Upstream PR links (drop condition) |
 | --- | --- | --- | --- |
-| `linux-aurora` (`linux-aurora-headers`) | `smartroomtesting/linux` (`smartroom/edge-kernel-3`) | `aurora-silicon/linux` `integration/aurora` + T6021 hardware video encoder stack (auxiliary DMA blocks disabled so VENC domains power down cleanly), J475c SMC sensor discovery + power rails, `apple-ave` `busy_ns`/`active_sessions`/`frames` sysfs counters, J475c `dcpext2`/`dcpext3` wiring across all four rear USB-C ports (`status = "disabled"` until `aura` reserves firmware) for three simultaneous displays (HDMI projector + two USB-C TVs), per-node `aurora,ave-{text,data}-crc32` DT properties, and the warm-reboot `dwc3-apple`/`phy-apple-atc` USB3 `RxDetect\|PR` fix. Built here rather than cherry-picking onto the `omacom/omarchy-pkgs#3025` pin (`4454eda`) because the encoder stack conflicted in `ave`. | Encoder stack: [aurora-silicon/linux#2373](https://github.com/aurora-silicon/linux/pull/2373), [#2374](https://github.com/aurora-silicon/linux/pull/2374), [#2375](https://github.com/aurora-silicon/linux/pull/2375), [#2376](https://github.com/aurora-silicon/linux/pull/2376).<br>T602x disabled peripherals base: [aurora-silicon/linux#1149](https://github.com/aurora-silicon/linux/pull/1149) (merged).<br>Multi-display / dcpext2-3 / no-monitor: [omacom/linux-aurora#5](https://github.com/omacom/linux-aurora/pull/5), [#357](https://github.com/omacom/linux-aurora/pull/357), [#460](https://github.com/omacom/linux-aurora/pull/460), [#462](https://github.com/omacom/linux-aurora/pull/462), [#467](https://github.com/omacom/linux-aurora/pull/467), [aurora-silicon/linux#1684](https://github.com/aurora-silicon/linux/pull/1684), [#1771](https://github.com/aurora-silicon/linux/pull/1771), [#1812](https://github.com/aurora-silicon/linux/pull/1812), [#1871](https://github.com/aurora-silicon/linux/pull/1871).<br>Warm-reboot USB3 (`dwc3-apple`/`phy-apple-atc`): [aurora-silicon/linux#3144](https://github.com/aurora-silicon/linux/pull/3144), [#5516](https://github.com/aurora-silicon/linux/pull/5516).<br>Channel pin context: [omacom/omarchy-pkgs#3025](https://github.com/omacom/omarchy-pkgs/pull/3025). |
-| `aura` | `smartroomtesting/aura` (`ave/t6021-fw`) | `aura` main plus preloaded T6021 encoder firmware hand-off to Linux; also executes `dt_reserve_dcpext_firmware()` on T6021 to reserve `dcpext0..3` ASC firmware, set `apple,firmware-compat`, and flip `m2_dcpext2`/`m2_dcpext3` to `okay`. Uses `smartroom/pkgbuilds/aura/build-qualification.json` and `validate-qualification.py`. | Upstream bootloader pin: [omacom/omarchy-pkgs#3025](https://github.com/omacom/omarchy-pkgs/pull/3025); `aurora-silicon/aura` encoder hand-off when upstreamed. |
+| `linux-aurora` (`linux-aurora-headers`) | `smartroomtesting/linux` (`smartroom/aurora-7.3.0-18`) | Razor-thin 2-commit device-tree carry on upstream `omacom/linux-aurora` tag `aurora-7.3.0-18` (`18caeca808316c32f1d53c90d917a5cb3a557261`), touching only `arch/arm64/boot/dts/apple/t6021-j475c.dts`: J475c `dcpext2`/`dcpext3` wiring across all four rear USB-C ports for three simultaneous displays, and J475c SMC temperature discovery, `mTPL` thermal pressure, and verified power rails. Upstream `aurora-7.3.0-18` already includes the T6021 AVE encoder stack, disabled auxiliary DMA blocks, and warm-reboot USB3 fixes. | Drop when both DT PRs land in an `omacom/linux-aurora` release:<br>J475c `dcpext2`/`dcpext3`: [aurora-silicon/linux#6698](https://github.com/aurora-silicon/linux/pull/6698)<br>J475c SMC sensors + `mTPL`: [aurora-silicon/linux#6686](https://github.com/aurora-silicon/linux/pull/6686) |
 | `omarchy-mac-boot`, `smartroom-omarchy-helpers`, `smartroom-boot-os` | `smartroomtesting/omarchy-mac-pkgs` (`smartroom/edge`) | Headless boot flow (`TARGET_OS_NAME` preserved across first boot, no owner provisioning/TTY1 hang), extracted unchanged runtime helpers without desktop `omarchy`, and `aurora-bless` wrapper. | See `CARRY.md` table (carried in fork; SmartRoom-specific). |
 | `chromium-smartroom` | Built on home-studio-heavy (aarch64 Mac Studio) | Omarchy stable Chromium 159.0.8154.58 with the Debian Bullseye arm64 sysroot, bundled libraries, and direct V4L2 hardware decode and encode (`omarchy-chromium-bin` replacement). Pinned by SHA-256 in `omarchy-mac-installer` (`smartroom/room/prebuilt.sha256`). | Maintained separately until upstream Chromium/Omarchy builds include V4L2 encode/decode parity. |
-| `v4l2loopback-aurora` | Upstream [v4l2loopback](https://github.com/v4l2loopback/v4l2loopback) tag `v0.15.4` (sha256 pinned in `smartroom/pkgbuilds/v4l2loopback-aurora/PKGBUILD`), built against our `linux-aurora-headers` | The room's network camera: one loopback device (`/dev/video30`, "Network camera") that the Room Controller feeds from an RTSP camera with ffmpeg and Chromium lists as a webcam. A prebuilt module for exactly one `linux-aurora` build (no dkms on a room); its `depends` pins that kernel. | Not a patch: kept for as long as rooms have a network camera. Drop the per-kernel rebuild if the channel ever ships the module for our kernel. |
+| `v4l2loopback-aurora` | Upstream [v4l2loopback](https://github.com/v4l2loopback/v4l2loopback) tag `v0.15.4` (sha256 pinned in `smartroom/pkgbuilds/v4l2loopback-aurora/PKGBUILD`), built against our `linux-aurora-headers` with LLVM 20 | The room's network camera: one loopback device (`/dev/video30`, "Network camera") that the Room Controller feeds from an RTSP camera with ffmpeg and Chromium lists as a webcam. A prebuilt module for exactly one `linux-aurora` build (no dkms on a room); its `depends` pins that kernel. | Upstreamed in [omacom/omarchy-pkgs#5927](https://github.com/omacom/omarchy-pkgs/pull/5927). Drop the carried rebuild once we drop the carried `linux-aurora` and the channel ships `v4l2loopback-aurora` for the matching upstream kernel. |
 
 ## 2. Reproducible builds
 
-All aarch64 package builds run on a native aarch64 build host (never on an Intel Mini), with
-15 GiB RAM (`OMARCHY_BUILD_JOBS=3` for `linux-aurora` and `aura`).
+All aarch64 package builds run on a native aarch64 build host (never on an Intel Mini) inside `/var/lib/srbuild/chroot`.
 
 1. **Kernel (`linux-aurora`, `linux-aurora-headers`)**:
-   - Before packaging, DT changes must pass `scripts/dtc/apple-dt-check.sh <BASE> HEAD <WORKDIR>` (`CHECK_DTBS=y` across all Apple DTBs plus `dt_binding_check`).
+   - Before packaging, DT changes must compile cleanly with zero `dtc` warnings and pass J475c DTB verification (display `dcpext0..3`, AVE encoders/aux DMA, SMC hwmon).
    - Push the target commit to `smartroomtesting/linux` so `_commit` in `smartroom/pkgbuilds/linux-aurora/PKGBUILD` is reachable by URL.
-   - Bump `_aurorarel` (`0sredge<N>`, which sorts below `7.3.0.aurora<N>`) or `pkgrel` whenever `_commit` changes so `pacman` sees an upgrade and `uname -r` (`7.3.0-${_aurorarel}-${pkgrel}-ARCH`) tracks the build.
+   - Bump `_aurorarel` (`<N>.sredge<M>`, which sorts above `7.3.0.aurora<N>-2` and below `7.3.0.aurora<N+1>-1`) or `pkgrel` whenever `_commit` changes so `pacman` sees an upgrade and `uname -r` (`7.3.0-${_aurorarel}-${pkgrel}-ARCH`) tracks the build.
    - Build and sign with the SmartRoom package key (`SMARTROOM_PKG_KEY`):
      ```sh
      cd smartroom/pkgbuilds/linux-aurora
-     OMARCHY_BUILD_JOBS=3 PKGDEST=/path/to/out PKGEXT='.pkg.tar.zst' \
+     OMARCHY_BUILD_JOBS=8 PKGDEST=/path/to/out PKGEXT='.pkg.tar.zst' \
        makepkg --force --cleanbuild --syncdeps --noconfirm --sign --key "$SMARTROOM_PKG_KEY"
      ```
-   - `prepare()` verifies `HEAD == $_commit`, pins Rust 1.85.0 + LLVM 18, builds `aurora-bindgen`, enforces `-ARCH` kernelrelease, and records `/usr/share/doc/linux-aurora/smartroom-kernel-commit`.
-   - Whenever `uname -r` changes (a new `_commit`, `_aurorarel` or `pkgrel`), rebuild `v4l2loopback-aurora`: `smartroom/pkgbuilds/v4l2loopback-aurora/PKGBUILD` derives `_auroraver`, `_aurorarel` and `_aurorapkgrel` automatically from `../linux-aurora/PKGBUILD` (`smartroom/test/v4l2loopback-aurora-recipe-test.sh` verifies they match). `smartroom/build-packages` in the installer builds it right after the kernel, against the `linux-aurora-headers` it just built (`AURORA_KERNEL_BUILD_DIR`, `LLVM=/usr/lib/llvm18/bin/`); its `check()` refuses a module whose `modinfo -F vermagic` is not the new release. A release image without it fails `desk-check` (network camera).
+   - `prepare()` pins Rust 1.96.0 (plus Rust 1.99.0 `rustfmt` for the kernel tree's private bindgen builder) and LLVM 20, configures the kernel via `configure.sh` and `validate-config.py`, and enforces `-ARCH` kernelrelease; `_package_kernel()` records `/usr/share/doc/linux-aurora/smartroom-kernel-commit`.
+   - Whenever `uname -r` changes (a new `_commit`, `_aurorarel` or `pkgrel`), rebuild `v4l2loopback-aurora`: `smartroom/pkgbuilds/v4l2loopback-aurora/PKGBUILD` derives `_auroraver`, `_aurorarel` and `_aurorapkgrel` automatically from `../linux-aurora/PKGBUILD` (`smartroom/test/v4l2loopback-aurora-recipe-test.sh` verifies they match). `smartroom/build-packages` in the installer builds it right after the kernel, against the `linux-aurora-headers` it just built (`AURORA_KERNEL_BUILD_DIR`, `LLVM=/usr/lib/llvm20/bin/`); its `check()` refuses a module whose `modinfo -F vermagic` is not the new release. A release image without it fails `desk-check` (network camera).
 2. **Full local `smartroom` repository**:
    - In `smartroomtesting/omarchy-mac-installer` (`smartroom/edge`):
      ```sh
@@ -42,20 +42,20 @@ All aarch64 package builds run on a native aarch64 build host (never on an Intel
      SMARTROOM_ROOM_PACKAGES=/path/to/chromium-pkg \
        smartroom/build-packages OUT_PKGS <omarchy-mac-pkgs-commit>
      ```
-   - Without `SMARTROOM_EDGE_BOOT_PACKAGES`, `smartroom/build-packages` compiles `aura`, `linux-aurora`, and `v4l2loopback-aurora` (against the headers it just built) directly from their pinned PKGBUILDs; with it, that directory must also hold `v4l2loopback-aurora` for the same kernel. Either way, `build-packages` adds the built packages to `OUT_PKGS/repo/smartroom.db` and records `omarchy_mac_pkgs_commit` in `OUT_PKGS/SOURCE`.
+   - Without `SMARTROOM_EDGE_BOOT_PACKAGES`, `smartroom/build-packages` compiles `linux-aurora` and `v4l2loopback-aurora` (against the headers it just built) directly from their pinned PKGBUILDs (`aura` comes from the upstream Omarchy `edge` channel); with it, that directory must hold `linux-aurora`, `linux-aurora-headers`, and `v4l2loopback-aurora` for the same kernel. Either way, `build-packages` adds the built packages to `OUT_PKGS/repo/smartroom.db` and records `omarchy_mac_pkgs_commit` in `OUT_PKGS/SOURCE`.
 
 ## 3. Re-syncing with upstream
 
 1. **Packaging repo (`omarchy-mac-pkgs`)**:
    - Run `smartroom/sync-upstream.sh` to fast-forward the `main` mirror to `omacom/omarchy-mac-pkgs` and see what `smartroom/edge` lacks; `--merge` merges it into a local `sync/upstream-<date>` branch to test and review.
-   - Diff upstream `omacom/omarchy-pkgs` PKGBUILDs (`linux-aurora`, `aura`) against `smartroom/pkgbuilds/*` (`config`, `configure.sh`, `validate-config.py`, `bindgen-kernel.py`, `validate-qualification.py`).
+   - Diff upstream `omacom/omarchy-pkgs` `pkgbuilds/linux-aurora` against `smartroom/pkgbuilds/linux-aurora` (`PKGBUILD`, `config`, `configure.sh`, `validate-config.py`, `rust-toolchain.toml`).
 2. **Kernel (`smartroomtesting/linux`)**:
-   - Fetch the new `aurora-silicon/linux` `integration/aurora` (or `omacom/linux-aurora`) base, replay our carried series (`ave/t6021-j475c`, `smc/j475c-sensors`, `ave/usage-counter`, and `t6021-j475c` `dcpext2`/`dcpext3` DT wiring), dropping any commit whose upstream PR has merged.
-   - Re-run `scripts/dtc/apple-dt-check.sh` and `make W=1`, push the rebased branch, update `_commit` and `_aurorarel` in `smartroom/pkgbuilds/linux-aurora/PKGBUILD`, and run `smartroom/test/linux-aurora-pkg-test.sh`.
+   - Fetch the new `omacom/linux-aurora` release tag, cherry-pick only the remaining unmerged `t6021-j475c.dts` commits (`aurora-silicon/linux#6698`, `#6686`), dropping any commit whose upstream PR has landed.
+   - Re-verify `t6021-j475c.dtb`, push the new branch, update `_commit` and `_aurorarel` in `smartroom/pkgbuilds/linux-aurora/PKGBUILD`, and run `smartroom/test/linux-aurora-pkg-test.sh`.
 
 ## 4. Getting into a pinned release
 
-1. All carried commits (`_commit` in `aura`, `linux-aurora` PKGBUILDs and SHA-256 pins in `smartroom/room/prebuilt.sha256`) are committed to `smartroomtesting/omarchy-mac-pkgs` and `smartroomtesting/omarchy-mac-installer` before building a release candidate.
+1. All carried commits (`_commit` in `linux-aurora` PKGBUILD and SHA-256 pins in `smartroom/room/prebuilt.sha256`) are committed to `smartroomtesting/omarchy-mac-pkgs` and `smartroomtesting/omarchy-mac-installer` before building a release candidate.
 2. Build or copy signed packages into `OUT_PKGS` via `smartroom/build-packages OUT_PKGS <commit>`.
 3. Build the release image with pinned channel inputs (`image-builder/bin/mac-image-inputs resolve` or an existing pinned inputs file) rather than floating channel tips:
    ```sh
@@ -63,4 +63,4 @@ All aarch64 package builds run on a native aarch64 build host (never on an Intel
      --packages OUT_PKGS --firmware <pinned-fw-commit> --keys AUTHORIZED_KEYS OUT_IMG
    ```
    `build-image` records `installer_fork`, `firmware_git`, `omarchy_mac_pkgs_commit`, and the active bootloader into `/usr/share/smartroom/build-info` inside the image.
-4. Run `sudo smartroom/desk-check OUT_IMG/*.zip WORKDIR` and `bash smartroom/test/all` in `omarchy-mac-installer`; every check (kernel release, `smartroom-kernel-commit`, `build-qualification.json`, GPU/Mesa driver match, `dcpext2`/`dcpext3` DT wiring, AVE encoders/DMA blocks, SMC sensors, Limine zero-touch boot, Recovery branding) must pass before promoting the release.
+4. Run `sudo smartroom/desk-check OUT_IMG/*.zip WORKDIR` and `bash smartroom/test/all` in `omarchy-mac-installer`; every check (kernel release, `smartroom-kernel-commit`, GPU/Mesa driver match, `dcpext2`/`dcpext3` DT wiring, AVE encoders/DMA blocks, SMC sensors, Limine zero-touch boot, Recovery branding) must pass before promoting the release.

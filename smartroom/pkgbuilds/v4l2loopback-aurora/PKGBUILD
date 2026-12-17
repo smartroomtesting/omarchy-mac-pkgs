@@ -26,8 +26,8 @@ arch=('aarch64')
 url='https://github.com/v4l2loopback/v4l2loopback'
 license=('GPL-2.0-only')
 depends=("linux-aurora=${_aurorapkg}")
-# linux-aurora is built with LLVM 18 (its PKGBUILD); a module must use the same.
-makedepends=(clang18 llvm18 lld18 make)
+# linux-aurora is built with LLVM 20 (its PKGBUILD); a module must use the same.
+makedepends=(clang20 llvm20 lld20 make)
 # AURORA_KERNEL_BUILD_DIR: an unpacked linux-aurora-headers build tree, such as the
 # one build-packages just built. Without it the installed headers are used.
 [[ -n ${AURORA_KERNEL_BUILD_DIR:-} ]] || makedepends+=("linux-aurora-headers=${_aurorapkg}")
@@ -49,7 +49,7 @@ build() {
     return 1
   }
   cd "v4l2loopback-${_v4l2ver}"
-  make -C "$kdir" M="$PWD" ARCH=arm64 LLVM="${AURORA_LLVM:-/usr/lib/llvm18/bin/}" modules
+  make -C "$kdir" M="$PWD" ARCH=arm64 LLVM="${AURORA_LLVM:-/usr/lib/llvm20/bin/}" modules
 }
 
 check() {

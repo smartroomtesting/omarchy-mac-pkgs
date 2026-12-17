@@ -1,8 +1,3 @@
-# smartroomtesting/linux smartroom/edge-kernel-3 (fix/ws8 commit below). The only place
-# the kernel commit is named. A different commit also needs a new _aurorarel, or
-# pacman sees no update.
-_commit=4375204d126558a68fa4548accc8819a75a33fb3
-
 # AArch64 Apple Silicon (Aurora Silicon)
 # Based on the asahi-alarm linux-asahi package by Jos Dehaes and Matthias Kurz.
 #
@@ -13,35 +8,49 @@ _commit=4375204d126558a68fa4548accc8819a75a33fb3
 # for Macs on the Omarchy edge channel. It reaches rc and stable only after
 # cold-boot qualification on M1 and M2.
 
-# SmartRoom edge image. Kernel 7.3 from smartroomtesting/linux smartroom/edge-kernel-3:
-# the Aurora encoder stack of ave/t6021-j475c (the T6021 driver series and the
-# J475c enable, which leaves the encoders' auxiliary DMA blocks disabled) on
-# aurora-silicon integration/aurora, plus the J475c SMC sensor tree
-# (smc/j475c-sensors), the apple-ave sysfs usage counter (ave/usage-counter),
-# the J475c dcpext2/dcpext3 three-display device-tree wiring (m2_dcpext2 and
-# m2_dcpext3 routed across typec0-3 and kept disabled for aura firmware gating),
-# per-node aurora,ave-{text,data}-crc32 DT support, and the warm-reboot
-# dwc3-apple / phy-apple-atc USB3 RxDetect|PR fix.
-# That base already has the AQC113 own-address filter.
-# This package does not build the omarchy-pkgs#3025 pin (omacom/linux-aurora
-# carry/edgeB-7.3): cherry-picking the encoder commits onto it conflicted in
-# the ave driver. It therefore lacks the pin's carry of aurora-silicon/linux
-# PRs #2145 to #2156 and the M3/Neo cpufreq fix 48c1af3a787. The config
-# fragment and configure helpers are still the edgeB2 ones. The release
-# number 0sredge<N> sorts below a real 7.3.0.aurora<N> and does not collide
-# with the draft's 0testedgeB2. The kernel release is
-# 7.3.0-${_aurorarel}-${pkgrel}-ARCH. The default job count is 3, for a
-# 15 GiB build host.
+# 7.3 on omacom/linux-aurora aurora-7.3.0-18 plus SmartRoom's two J475c DT
+# commits. Sorts above upstream 7.3.0.aurora18-2 and below 7.3.0.aurora19-1.
+# The kernel release is 7.3.0-18.sredge1-1-ARCH.
 _auroraver=7.3.0
-_aurorarel=0sredge5
+_aurorarel=18.sredge1
 pkgrel=1
 
-# The GPU driver is named "aurora". Omarchy's edge channel ships mesa-aurora
-# (26.3.0_devel.20261208+) which opens it directly.
+# Immutable pin on smartroomtesting/linux branch smartroom/aurora-7.3.0-18:
+# omacom/linux-aurora tag aurora-7.3.0-18 (18caeca808316c32f1d53c90d917a5cb3a557261)
+# plus two Mac Studio (M2 Max, J475c) device-tree commits touching only
+# arch/arm64/boot/dts/apple/t6021-j475c.dts:
+# - aurora-silicon/linux#6698: enable dcpext2 and dcpext3 for rear USB-C displays
+# - aurora-silicon/linux#6686: enable SMC sensors (discover-temperatures, power rails) and mTPL
+# Drops out once both DT PRs land in an omacom/linux-aurora release.
+_commit=44a9acf07c79650921f460c5adc6c0b30027b885
 
-# Any m1n1 1.6.1 loads these device trees. The Neo's own Stage 2 comes from the
-# image, so the floor stays where M1 and M2 users' m1n1-aurora already meets it.
-_m1n1_version=1.6.1
+# 7.3 kernels require aura (not legacy m1n1-aurora or asahi-alarm's m1n1) so
+# Stage 2 populates apple,speaker-config and the 7.3 DT handoff properties.
+# Depend directly on aura rather than the virtual m1n1 provide so neither
+# m1n1-aurora 1.6.1.aurora23 nor stock m1n1 1.9.9 can satisfy it.
+# 1.0.0b21.r69.g8785b07e: requires the aurora-silicon/aura main 8785b07e4bf4
+# Stage 2 build with aura-1.0.0b21.r69-1 (carry/edgeB7-7.3) matching
+# aurora-7.3.0-17.
+_aura_version=1.0.0b21.r69.g8785b07e
+
+# aurora-7.3.0-14 includes aurora-silicon/linux#3479 (Speaker Protection
+# Interface) and removes appledrm's show_notch parameter. Older omarchy-mac
+# builds fail speaker protection ELEM_LOCK (-EPERM) and regress notch policy.
+# Enforced via conflicts= so headless installs are not made to pull omarchy-mac.
+_omarchy_mac_version=0.2.13-5
+
+# aurora-7.3.0-14 adopts the Apple<chassis>Mic ALSA card naming standard.
+# Older alsa-ucm-conf-aurora / aurora-audio builds fail to match internal mics.
+# Enforced via conflicts= so headless installs are not made to pull audio in.
+_alsa_ucm_version=10.aurora5
+_aurora_audio_version=4.1.aurora5
+
+# The oldest Mesa that opens this kernel's "aurora" GPU driver (edgeC); the
+# tested pairing is mesa-aurora 26.3.0_devel.20261122.232644.e705eca833f. Without
+# aurora_dri.so, which mesa-aurora before edgeB2 lacks, the desktop cannot
+# start. A conflict, not a dependency, so a headless install is not made to
+# pull Mesa in.
+_mesa_version=1:26.3.0_devel.20261120.232519.fb3b11e121c
 
 pkgbase=linux-aurora
 _srcname=linux
@@ -54,18 +63,17 @@ url="https://github.com/smartroomtesting/linux"
 license=('GPL2')
 
 makedepends=(
-  base-devel bc dtc kmod libelf pahole cpio perl rustup clang llvm lld clang18 llvm18 lld18
+  base-devel bc dtc kmod libelf pahole cpio perl rustup clang llvm lld clang20 llvm20 lld20
   tar xz xmlto python git patch
 )
 options=('!strip')
 source=(validate-config.py configure.sh "linux::git+https://github.com/smartroomtesting/linux.git#commit=${_commit}"
-        rust-toolchain.toml bindgen-kernel.py config)
+        rust-toolchain.toml config)
 sha256sums=('aca7420a18139474da62a81c77fc6e5c3f25001f872b6e11e18605cd892aa4c3'
             'b95c0f0ddf106f3861e0e62a746af6a881fb8e0f356a892961f9e86062877400'
             'SKIP'
-            '443a9c4613172ea352f49b114818a1d75ab048ec4bd2d75b388a7ab3a8a1f046'
-            '84a03d5fea19cae243c89f50c1736c639622d25d4d1de8d7d53ebd8f603c0f62'
-            '79b7568178529c796850389bd49781e76b22c9209dba7ea993a76a8208cfdc03')
+            '601de0134a13b9d6f9d9c8f7f05d52beb00363d6c218137e12559a2f78af16c4'
+            'dfb82609c2cfd9438e00a318da95670a96008a64d604838a657b7e0cd312cca6')
 
 # Kbuild takes ARCH literally and knows arm64, not aarch64.
 export ARCH=arm64
@@ -74,13 +82,12 @@ export KBUILD_BUILD_USER=$pkgbase
 export KBUILD_BUILD_TIMESTAMP="$(date -Ru${SOURCE_DATE_EPOCH:+d @$SOURCE_DATE_EPOCH})"
 
 # Kbuild assigns BINDGEN itself, so an environment-only value is ignored.
-# Supply the wrapper and its real tool in every makepkg phase, not just prepare.
+# Supply the private bindgen binary directly in every makepkg phase.
 _make() {
-  AURORA_BINDGEN_REAL="$srcdir/private-bindgen/rust-bindgen-0.73.2/target/release/bindgen" \
-    RUSTFMT="$(rustup which --toolchain 1.99.0 rustfmt)" \
-    LIBCLANG_PATH="${AURORA_LIBCLANG_PATH:-/usr/lib/llvm18/lib}" \
-    RUSTUP_TOOLCHAIN=1.85.0 make LLVM="${AURORA_LLVM:-/usr/lib/llvm18/bin/}" \
-    BINDGEN="$srcdir/bindgen-kernel.py" LOCALVERSION= "$@"
+  RUSTFMT="$(rustup which --toolchain 1.99.0 rustfmt)" \
+    LIBCLANG_PATH="${AURORA_LIBCLANG_PATH:-/usr/lib/llvm20/lib}" \
+    RUSTUP_TOOLCHAIN=1.96.0 make LLVM="${AURORA_LLVM:-/usr/lib/llvm20/bin/}" \
+    BINDGEN="$srcdir/private-bindgen/rust-bindgen-0.73.2/target/release/bindgen" LOCALVERSION= "$@"
 }
 
 _check_kernelrelease() {
@@ -91,19 +98,7 @@ _check_kernelrelease() {
 }
 
 prepare() {
-  # scripts/rust_is_available.sh accepts BINDGEN only when `command -v` can
-  # run it. A mode 644 file fails that check.
-  chmod +x "$srcdir/bindgen-kernel.py"
   cd $_srcname
-
-  local got
-  got=$(git rev-parse HEAD)
-  [[ $got == "${_commit}" ]] || {
-    echo "linux tree is $got, expected ${_commit}" >&2
-    return 1
-  }
-  printf '%s\n' "$got" >"$srcdir/smartroom-kernel-commit"
-  echo "SmartRoom kernel commit $got"
 
   echo "Setting version..."
   echo "-$_aurorarel-$pkgrel" > localversion.10-pkgrel
@@ -120,20 +115,19 @@ prepare() {
   echo "Pinning the Rust toolchain..."
   cp ../rust-toolchain.toml .
 
-  # ALARM's clang18, llvm18 and lld18 install their tools under this prefix only.
-  export LLVM="${AURORA_LLVM:-/usr/lib/llvm18/bin/}"
+  # ALARM's clang20, llvm20 and lld20 install their tools under this prefix only.
+  export LLVM="${AURORA_LLVM:-/usr/lib/llvm20/bin/}"
   local clang_command="clang${LLVM}"
   [[ $LLVM != */ ]] || clang_command="${LLVM}clang"
-  "$clang_command" --version | head -1 | grep -Eq 'clang version 18\.' || {
-    echo 'linux-aurora requires the qualified LLVM 18 build environment' >&2; return 1;
+  "$clang_command" --version | head -1 | grep -Eq 'clang version 20\.' || {
+    echo 'linux-aurora requires the qualified LLVM 20 build environment' >&2; return 1;
   }
   # Bindgen's checked output and the compatibility adapter need formatted Rust.
   rustup toolchain install 1.99.0 --profile minimal --component rustfmt
   RUSTUP_TOOLCHAIN=1.99.0 RUSTFMT="$(rustup which --toolchain 1.99.0 rustfmt)" \
     python3 tools/aurora-bindgen/build.py --output-dir "$srcdir/private-bindgen"
-  export AURORA_BINDGEN_REAL="$srcdir/private-bindgen/rust-bindgen-0.73.2/target/release/bindgen"
-  export RUSTUP_TOOLCHAIN=1.85.0
-  rustup toolchain install 1.85.0 --profile minimal --component rust-src
+  export RUSTUP_TOOLCHAIN=1.96.0
+  rustup toolchain install 1.96.0 --profile minimal --component rust-src
   # Keep shared kexec support: apple_piodma_lock_transition() in
   # pcie-apple-piodma-diag.c acquires the kernel kexec blocker before Neo radio
   # admission retains DMA/firmware ownership. Both kexec
@@ -152,9 +146,8 @@ prepare() {
 build() {
   cd $_srcname
   echo "Building base..."
-  export LLVM="${AURORA_LLVM:-/usr/lib/llvm18/bin/}" RUSTUP_TOOLCHAIN=1.85.0
-  export AURORA_BINDGEN_REAL="$srcdir/private-bindgen/rust-bindgen-0.73.2/target/release/bindgen"
-  _make O="$PWD/build/base" -j"${OMARCHY_BUILD_JOBS:-3}" Image modules dtbs
+  export LLVM="${AURORA_LLVM:-/usr/lib/llvm20/bin/}" RUSTUP_TOOLCHAIN=1.96.0
+  _make O="$PWD/build/base" -j"${OMARCHY_BUILD_JOBS:-10}" Image modules dtbs
 }
 
 check() {
@@ -163,16 +156,6 @@ check() {
 }
 
 _package_kernel() {
-  pkgdesc="The $pkgdesc kernel and modules"
-  depends=(coreutils kmod initramfs $2 "m1n1>=$_m1n1_version")
-  optdepends=('crda: to set the correct wireless channels of your country'
-              'linux-firmware: firmware images needed for some devices'
-              'python: extract-mesa-calibration, for Touch ID')
-  # No generic linux provide: on a shared aarch64 repository it would compete
-  # with linux-aarch64 for any dependency on linux.
-  provides=(WIREGUARD-MODULE linux-asahi=${pkgver})
-  conflicts=(linux-asahi)
-
   local kernver="$(<$O/version)"
   local modulesdir="$pkgdir/usr/lib/modules/$kernver"
 
@@ -196,26 +179,50 @@ _package_kernel() {
   echo "Installing the Mesa calibration extractor..."
   install -Dm755 tools/aurora-sep/extract-mesa-calibration.py \
     "$pkgdir/usr/lib/linux-aurora/extract-mesa-calibration"
-  if [[ -f $srcdir/smartroom-kernel-commit ]]; then
-    install -Dm644 "$srcdir/smartroom-kernel-commit" \
-      "$pkgdir/usr/share/doc/linux-aurora/smartroom-kernel-commit"
-  fi
+
+  printf '%s\n' "$_commit" | install -Dm644 /dev/stdin "$pkgdir/usr/share/doc/linux-aurora/smartroom-kernel-commit"
 
   # remove build and source links
   rm -f "$modulesdir"/{source,build}
 }
 
 _package() {
+  pkgdesc="The $_desc kernel and modules"
+  depends=(coreutils kmod initramfs "aura>=$_aura_version")
+  optdepends=('crda: to set the correct wireless channels of your country'
+              'linux-firmware: firmware images needed for some devices'
+              'python: extract-mesa-calibration, for Touch ID')
+  # No generic linux provide: on a shared aarch64 repository it would compete
+  # with linux-aarch64 for any dependency on linux.
+  provides=(WIREGUARD-MODULE linux-asahi=${pkgver})
+  conflicts=(
+    linux-asahi
+    "mesa-aurora<$_mesa_version"
+    "vulkan-aurora<$_mesa_version"
+    "omarchy-mac<$_omarchy_mac_version"
+    "aura<${_aura_version}-1"
+    "alsa-ucm-conf-aurora<$_alsa_ucm_version"
+    "aurora-audio<$_aurora_audio_version"
+  )
+  # omarchy-mac pulls mesa-aurora, which needs this kernel's GPU driver. A Mac
+  # still on linux-asahi would black-screen, so the update moves it here. A
+  # replaces= is offered with yes as the default, so --noconfirm takes it; a
+  # bare conflict asks with no as the default and stops the update.
+  replaces=(linux-asahi)
+
   cd $_srcname
   export O="$PWD/build/base"
   _package_kernel "$pkgbase"
 }
 
 _package-headers() {
-  pkgdesc="Headers and scripts for building modules for the $pkgdesc kernel"
-  depends=(pahole)
-  provides=(linux-asahi-headers=${pkgver})
+  pkgdesc="Headers and scripts for building modules for the $_desc kernel"
+  # linux-aurora is built with Clang/LLD (CONFIG_CC_IS_CLANG=y, CONFIG_LD_IS_LLD=y),
+  # so DKMS invokes LLVM=1 and needs clang, lld, and llvm to compile out-of-tree modules.
+  depends=(pahole clang lld llvm)
+  provides=(LINUX-HEADERS linux-asahi-headers=${pkgver})
   conflicts=(linux-asahi-headers)
+  replaces=(linux-asahi-headers)
 
   KARCH=arm64
 
