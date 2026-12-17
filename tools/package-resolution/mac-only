@@ -19,10 +19,14 @@ aurora-audio
 aurora-bless
 aurora-fwextract
 aurora-scripts
+aurora-userpages
 bankstown
 fex-emu
+fex-emu-rootfs-arch
+fex-emu-steam
 lzfse
 mesa-aurora
+mesa-aurora-fex-guest
 mil-hwx-compiler
 muvm
 omarchy-ane
@@ -33,6 +37,7 @@ omarchy-mlx-vulkan
 omarchy-steam-fex
 speakerguardd
 speakersafetyd
+tiny-dfr
 triforce-lv2
 uboot-aurora
 vulkan-aurora

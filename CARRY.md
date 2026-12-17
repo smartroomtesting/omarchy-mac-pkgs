@@ -5,13 +5,13 @@ is `/opt/smartroom/room-controller` (`smartroom-controller.service`).
 `smartroom/main` is not the line rooms build from.
 
 `smartroom/edge` (this branch) is our only active SmartRoom line on this fork:
-upstream omacom `main` (`95b0dd9`, synced 2026-11-20) plus the SmartRoom
+upstream omacom `main` (`15d39e3`, synced 2026-12-17) plus the SmartRoom
 carry below and the edge boot packages. The older
 `smartroom/main` branch is retired.
 
 `omarchy-apple-silicon-boot-check` already accepts `aura` as the bootloader
 for `linux-aurora` (it refuses a root that has both `aura` and
-`m1n1-aurora`). No change to that check was required. The edge image installs
+`m1n1-aurora`). No change to that check was required for `aura`. The edge image installs
 `aura` from `smartroom/pkgbuilds/aura` (smartroomtesting/aura `ave/t6021-fw`: aura
 main plus the hand-off of both t6021 encoders' firmware) and `linux-aurora`
 7.3 from `smartroom/pkgbuilds/linux-aurora` (smartroomtesting/linux
@@ -153,13 +153,15 @@ It also holds the root invariant, `smartroom-release check-root` (2026-11-24): t
   `smartroom-release esp-migrate` cleans rooms that still have the old ESP
   store or legacy `esp-hold` park files.
 
-`user4k.patch` in the omarchy-mac-boot recipe is the upstream console change,
-its cases after upstream's M4 cases, and one more that checks user4k leaves
-`panic=10` on the default command line.
+`user4k.patch` was dropped on 2026-12-17 after upstream merged Aurora `user4k=on`
+into `omarchy-mac-boot/setup/grub-console.sh` (omacom/omarchy-mac-pkgs#46 / #243).
 The Limine boot test reports an Asahi kernel for the one console-leaf call
-that has no boot-update environment; Aurora's user4k cases stay in the
-console test. `smartroom/pkgbuilds/omarchy-mac-boot/recipe-test.sh` applies
-the patch as the recipe does and runs the patched console test.
+that has no boot-update environment; Aurora's `user4k=on` cases live in
+`omarchy-mac-boot/test/apple-grub-console-test.sh` and the `panic=10` check
+stays in `omarchy-mac-boot/test/headless-device-wait-test.sh`.
+`smartroom/pkgbuilds/omarchy-mac-boot/recipe-test.sh` verifies the recipe carries
+no local patch, depends on `aurora-scripts>=20260127.1` and
+`smartroom-omarchy-helpers`, and passes both console tests directly.
 
 `omarchy-apple-silicon-boot-check` still requires a blake2 hash on a Limine
 entry. It skips that compare only when the last `ENABLE_VERIFICATION` is
@@ -177,9 +179,9 @@ headless room needs; everything else is kept unchanged from upstream `main`
 
 | | |
 | --- | --- |
-| Base commit | `95b0dd9776c7e24e687b62665d152e885a453777` (omacom/omarchy-mac-pkgs main, "Merge pull request #164 … docs/manual-hardware-truth") |
-| Last sync | 2026-11-20 (from `63a6941`, 23 commits: the M4 display switches in `setup/grub-console.sh`, `update-verify`'s owner-managed boot chains, the Limine sync skip after a snapper cleanup, the integration fixtures). Sync at least once a month and whenever omacom touches a file this carry patches. |
-| Stable channel today | `omarchy-mac-boot 20261104-1` = omarchy-mac-pkgs `7e50e937` + `user4k.patch` (omacom/omarchy-pkgs recipe). Our base is newer than that pin: it also has the changes listed under "Last sync". `user4k.patch` (omacom/omarchy-mac-pkgs#46, still open) is carried onto our base: the same `grub-console.sh` change, its test cases after upstream's M4 cases. |
+| Base commit | `15d39e346bbdcaee07451f2d30286c1899afb2e3` (omacom/omarchy-mac-pkgs main, "omarchy-mac: default M1 Pro MacBooks to s2idle so deep sleep can't reset them (#329)") |
+| Last sync | 2026-12-17 (from `95b0dd9`, 154 commits: upstream merged Aurora `user4k=on` (#46/#243) so our carried `user4k.patch` was dropped; `KERNEL_CMDLINE[default]+=` in Limine cmdline (#44); `aurora-scripts` and dropped `asahi-alarm-keyring` in `omarchy-mac-boot` recipe; `wait_vendor_firmware` in first boot; encrypted root `tries=0`; M4/M5 display gate, ctxr, and Touch ID; `omarchy-mac` 0.2.14). Sync at least once a month and whenever omacom touches a file this carry patches. |
+| Upstream recipe alignment | `smartroom/pkgbuilds/omarchy-mac-boot/PKGBUILD` tracks omacom/omarchy-pkgs `pkgbuilds/omarchy-mac-boot` (`20261213-1`): `aurora-scripts>=20260127.1`, no `asahi-alarm-keyring`, `checkdepends=('dtc' 'nodejs')`, and no local `user4k.patch`. |
 
 ## Carried patches
 
@@ -187,15 +189,16 @@ headless room needs; everything else is kept unchanged from upstream `main`
 | --- | --- | --- | --- | --- |
 | 1 | `CARRY.md`, `smartroom/sync-upstream.sh` | This file and the sync script | No (ours) | Never |
 | 2 | `omarchy-mac-boot/setup/limine-boot.sh`: keep a `TARGET_OS_NAME` the image (or an admin) already set in `/etc/default/limine`, default `Omarchy`; key the menu entry by that name. `test/apple-limine-boot-test.sh`, `test/apple-grub-console-test.sh`, `test/mac-limine-cmdline-test.sh`: the image's checksum drop-in and `panic=10` survive that first-boot rewrite | The Limine entry must say "SmartRoom Firmware"; without this, first boot's setup-boot rewrites it to "Omarchy". The same rewrite keeps only `TARGET_OS_NAME`, so `ENABLE_VERIFICATION=no` has to live in a drop-in the leaf does not touch (`/etc/limine-entry-tool.d/`, loaded after `/etc/limine-entry-tool.conf`'s `yes` and before `/etc/default/limine`). `panic=10` is a word of `GRUB_CMDLINE_LINUX_DEFAULT`: the console leaf does not rewrite that line, and `omarchy-mac-limine-cmdline` copies it onto the UKI line. The leaf's own test runs both scripts on that built configuration and checks the drop-in still wins (the menu gets no checksum; without the drop-in the packaged `yes` puts one on) and that `panic=10` is on the derived UKI line | No (SmartRoom kiosk/rebrand) | omacom adds a way to name the entry |
-| 3 | `omarchy-mac-boot/.../omarchy-mac-first-boot`: a headless image (`/etc/omarchy-mac-boot/headless`) stages no owner provisioning, enables no display manager and never takes tty1 on a failure (the unit fails; the next boot retries) | Rooms have no person and no display; stock first boot hard-fails without the runtime's owner provisioning and otherwise waits on tty1 forever | No (SmartRoom kiosk/rebrand) | omacom ships its own headless first boot |
+| 3 | `omarchy-mac-boot/.../omarchy-mac-first-boot`: a headless image (`/etc/omarchy-mac-boot/headless`) stages no owner provisioning, enables no display manager and never takes tty1 on a failure (the unit fails; the next boot retries); also populates the `smartroom` keyring when `/usr/share/pacman/keyrings/smartroom.gpg` ships (`test/mac-first-boot-test.sh`) | Rooms have no person and no display; stock first boot hard-fails without the runtime's owner provisioning and otherwise waits on tty1 forever; release images sign packages with the SmartRoom key | No (SmartRoom kiosk/rebrand) | omacom ships its own headless first boot |
 | 4 | `smartroom-omarchy-helpers/`: a tiny package of the omacom/omarchy runtime files the boot package, the image builder and first boot read, **copied unchanged** (tag in `SOURCE`, list in `FILES`, `sync-from-runtime` to refresh) | Lets `omarchy-mac-boot` drop its `omarchy` dependency (the full desktop) without reimplementing anything. One omarchy-settings file is deliberately left out: the mkinitcpio HOOKS baseline `00-omarchy-hooks.conf`, which names `plymouth` on a Mac; without it mkinitcpio's default plus omarchy-mac-boot's 90-95 drop-ins give Omarchy's exact hook list minus `plymouth` (checked on the stock image) | No (ours) | omacom splits these helpers out of `omarchy` themselves |
-| 5 | `smartroom/pkgbuilds/`: the omacom/omarchy-pkgs recipe for `omarchy-mac-boot`, unchanged except source (this fork), `depends` (`smartroom-omarchy-helpers` + `sudo` instead of `omarchy`; `asahi-scripts` as the stable 20261104-1 has it) and pkgver/_commit from the build; and the helpers' recipe | omacom builds its packages in omarchy-pkgs from omacom main; ours build from this fork | No (ours) | Never |
+| 5 | `smartroom/pkgbuilds/`: the omacom/omarchy-pkgs recipe for `omarchy-mac-boot`, unchanged except source (this fork), `depends` (`smartroom-omarchy-helpers` + `sudo` instead of `omarchy`, with upstream `aurora-scripts>=20260127.1` and no `asahi-alarm-keyring`) and pkgver/_commit from the build; and the helpers' recipe | omacom builds its packages in omarchy-pkgs from omacom main; ours build from this fork | No (ours) | Never |
 | 6 | `smartroom-boot-os/` and its recipe: `smartroom-boot-os macos\|firmware [--once] [--reboot]` for Apple Silicon (`aurora-bless`) | Zoom-room Apple Silicon Macs switch between SmartRoom Firmware and macOS (Zoom Rooms) from Linux with no macOS password using `aurora-bless` (`boot-volume` / `alt-boot-volume`). Intel T2 Mac mini (`efibootmgr` + `efivarfs`) lives in `smartroomtesting/smartroomcontrollerfirmware` under `mini-install/` | No (ours) | Never |
-| 7 | `omarchy-mac-boot/setup/grub-console.sh`: on a headless (`/etc/omarchy-mac-boot/headless`), unencrypted image the root-device wait is `x-systemd.device-timeout=60`, not `0` (an older endless value is replaced); an encrypted image or a Mac that is not headless keeps `0`. `test/headless-device-wait-test.sh` (a new file, so `user4k.patch`'s hunks in the existing grub-console test still apply) | A room with a missing or unreadable root disk waited for ever in the initramfs with no screen; after 60 s systemd reaches the emergency target, which the room's initrd hook turns into a reboot | Maybe: "finite root wait for images with nobody to unlock" | omacom takes it |
+| 7 | `omarchy-mac-boot/setup/grub-console.sh`: on a headless (`/etc/omarchy-mac-boot/headless`), unencrypted image the root-device wait is `x-systemd.device-timeout=60`, not `0` (an older endless value is replaced); an encrypted image or a Mac that is not headless keeps `0`. `test/headless-device-wait-test.sh` covers the headless wait and `panic=10` surviving Aurora `user4k=on` | A room with a missing or unreadable root disk waited for ever in the initramfs with no screen; after 60 s systemd reaches the emergency target, which the room's initrd hook turns into a reboot | Maybe: "finite root wait for images with nobody to unlock" | omacom takes it |
 | 8 | `smartroom/test/smartroom-release-recipe-test.sh` (source, recipe, and tests canonical in smartroomtesting/smartroomcontrollerfirmware): guard ensuring no duplicate `smartroom-release` copy returns to this fork | Parity: one update tool on both lines; recipe lives with source in firmware | No (ours) | Never |
-| 9 | Fork workflows & lints: `.github/workflows/` (all `workflow_dispatch`-only, adding `check.yml` and `smartroom-ci.yml`), `bin/test-ci.sh`, `test/workflows.sh`, `legacy-aliases.txt` (read by `smartroom/test/legacy_names_lint.py`), `ai-attribution-allow.txt`, and SmartRoom headers in `README.md` and `AGENTS.md` | Keep fork CI manual/secret-free and guard SmartRoom naming, attribution, and workflow policy | No (ours) | Never |
+| 9 | Fork workflows & lints: `.github/workflows/` (inherited upstream workflows `workflow_dispatch`-only, plus `check.yml`, `smartroom-ci.yml`, `build-heavy-packages.yml`, and PR gate workflows `check-tests.yml` / `check-tests-required.yml`), `bin/test-ci.sh`, `test/workflows.sh`, `legacy-aliases.txt` (read by `smartroom/test/legacy_names_lint.py`), `ai-attribution-allow.txt`, and SmartRoom headers in `README.md` and `AGENTS.md` | Keep inherited upstream workflows manual and guard SmartRoom naming, attribution, and workflow policy | No (ours) | Never |
+| 10 | `omarchy-mac-boot/bin/omarchy-apple-silicon-boot-check`: allow an unhashed Limine UKI path only when the last `ENABLE_VERIFICATION` (packaged conf, drop-ins, `/etc/default/limine`) is `no` and the path is `boot():/EFI/Linux/omarchy_<kernel>.efi`, plus `test/apple-silicon-boot-check-test.sh` (including a `blkid` stub so encrypted Linux hosts do not leak `/dev/mapper/root`) | SmartRoom rooms disable Limine file checksums via drop-in so a room never stops at a Limine key prompt | No (SmartRoom zero-touch boot) | omacom adds an unhashed Limine check mode |
 
-Nothing else differs from omacom (#6, #7, #8, and #9 are our additions beside theirs). In particular the initramfs, in-place
+Nothing else differs from omacom (#6, #7, #8, #9, and #10 are our additions beside theirs). In particular the initramfs, in-place
 encryption (still switchable: `omarchy/install.conf` on the ESP, `encrypt=1`),
 vendor firmware, Limine activation, snapshots and factory reset are
 upstream's code.
@@ -223,19 +226,18 @@ smartroom/sync-upstream.sh          # fast-forward main, show how far behind sma
 smartroom/sync-upstream.sh --merge  # merge upstream main into a local sync/upstream-<date> branch from smartroom/edge
 ```
 
-After a sync: check that `smartroom/pkgbuilds/omarchy-mac-boot/user4k.patch`
-still applies (`patch -d omarchy-mac-boot --dry-run -Np2 <…/user4k.patch`)
-and run the console test on the patched copy, update "Base commit" and "Last
-sync" above, run `bin/test-ci.sh` (in an Arch Linux environment) and
+After a sync: update "Base commit" and "Last sync" above, run `bin/test-ci.sh`
+(in an Arch Linux environment) and
 `OMARCHY_TEST_RUNTIME=<omarchy checkout at the tag in smartroom-omarchy-helpers/SOURCE> smartroom-omarchy-helpers/test/all`;
 when omacom/omarchy-pkgs moves its `omarchy-mac-boot` recipe, diff it against
 `smartroom/pkgbuilds/omarchy-mac-boot/PKGBUILD`; when the channel moves
 to a new Omarchy release, run `smartroom-omarchy-helpers/sync-from-runtime`.
 Then rebuild with `smartroomtesting/omarchy-mac-installer` `smartroom/build-packages`.
 
-Every workflow under `.github/workflows/` is read-only and uses no secrets, and
-all but the pull request tests and their gate are `workflow_dispatch`-only
-(enforced by `test/workflows.sh`). `.github/workflows/check-tests.yml` (workflow
+Inherited upstream workflows under `.github/workflows/` are `workflow_dispatch`-only
+and use no secrets (enforced by `test/workflows.sh`), alongside `check.yml`,
+`smartroom-ci.yml`, `build-heavy-packages.yml`, and the PR test/gate workflows
+below. `.github/workflows/check-tests.yml` (workflow
 `tests`) runs `bin/test-ci.sh` on a pull request's head commit when a maintainer
 adds the `run-tests` label (the label comes off again, so adding it after the
 next push runs them again), or by hand for a pull request number or a ref.

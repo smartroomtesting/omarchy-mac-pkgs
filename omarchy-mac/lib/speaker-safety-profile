@@ -1,0 +1,28 @@
+#!/bin/bash
+# speakersafetyd's ExecCondition: exits 1, so systemd skips the unit, when the
+# daemon has no profile for this Mac or when speakerguardd v2 owns the speakers.
+
+tree=${OMARCHY_MAC_SPEAKER_TREE:-/proc/device-tree}
+profiles=${OMARCHY_MAC_SPEAKER_PROFILES:-/usr/share/speakersafetyd}
+usr_root=/usr
+if (( EUID != 0 )); then
+  usr_root=${OMARCHY_USR_ROOT:-/usr}
+fi
+omarchy-hw-apple-silicon || exit 1
+
+if [[ -x $usr_root/libexec/speakerguardd/speakerguardd-gate || -x $usr_root/lib/speakerguardd/speakerguardd-gate ]]; then
+  exit 1
+fi
+
+machine=""
+if [[ -r $tree/compatible ]]; then
+  machine=$(tr '\0' '\n' <"$tree/compatible" | head -n1)
+fi
+machine=${machine%"${machine##*[![:alpha:]]}"}
+maker=${machine%%,*}
+model=${machine#*,}
+if [[ $machine == *,* && -n $maker && -n $model && -f $profiles/$maker/$model.conf ]]; then
+  exit 0
+else
+  exit 1
+fi
