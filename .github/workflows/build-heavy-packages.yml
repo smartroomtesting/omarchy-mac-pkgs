@@ -2,7 +2,7 @@ name: Build heavy SmartRoom packages
 
 # Manual only. Builds heavy ARM64 packages (chromium-smartroom, linux-aurora +
 # v4l2loopback-aurora) inside /var/lib/srbuild/chroot on the home Mac Studio
-# (home-studio-heavy) and pushes built packages directly to shop-studio via
+# (home-studio-heavy) and pushes built packages directly to the build server via
 # /usr/local/bin/srbuild-push-pkg. Built packages are NEVER uploaded to GitHub.
 
 on:
@@ -17,7 +17,7 @@ on:
           - linux-aurora
           - all
       push_to_server:
-        description: Push built packages directly to shop-studio build-inputs
+        description: Push built packages directly to the build server build-inputs
         type: boolean
         default: true
       jobs:
