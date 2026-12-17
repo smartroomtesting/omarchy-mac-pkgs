@@ -245,7 +245,7 @@ next push runs them again), or by hand for a pull request number or a ref.
 which passes only when `tests` passed on the pull request's current head
 commit. Require `tests-required` in branch protection, not `tests`: a `tests`
 job skipped for another label counts as passing there. The tests run on
-`ubuntu-latest`, which gets `device-tree-compiler`, `pacman-package-manager`, and an en_US.UTF-8 locale
+`ubuntu-latest`, which gets `device-tree-compiler`, `pacman-package-manager`, `lua5.4`, and an en_US.UTF-8 locale
 from apt and `sh` as bash, as on Arch. To use the SmartRoom build runners, register them with this
 repository (or share them with it through an organization runner group), then
 set the repository variable `CI_RUNS_ON` to `["self-hosted","linux","smartroom-build"]`.
