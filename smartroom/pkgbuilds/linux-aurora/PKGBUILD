@@ -8,21 +8,22 @@
 # for Macs on the Omarchy edge channel. It reaches rc and stable only after
 # cold-boot qualification on M1 and M2.
 
-# 7.3 on omacom/linux-aurora aurora-7.3.0-18 plus SmartRoom's two J475c DT
-# commits. Sorts above upstream 7.3.0.aurora18-2 and below 7.3.0.aurora19-1.
-# The kernel release is 7.3.0-18.sredge1-1-ARCH.
+# 7.3 on omacom/linux-aurora aurora-7.3.0-18 plus SmartRoom's three upstream-
+# tracked commits (two J475c DT commits and AVE sysfs usage counters). Sorts
+# above upstream 7.3.0.aurora18-2 and below 7.3.0.aurora19-1.
+# The kernel release is 7.3.0-18.sredge2-1-ARCH.
 _auroraver=7.3.0
-_aurorarel=18.sredge1
+_aurorarel=18.sredge2
 pkgrel=1
 
 # Immutable pin on smartroomtesting/linux branch smartroom/aurora-7.3.0-18:
 # omacom/linux-aurora tag aurora-7.3.0-18 (18caeca808316c32f1d53c90d917a5cb3a557261)
-# plus two Mac Studio (M2 Max, J475c) device-tree commits touching only
-# arch/arm64/boot/dts/apple/t6021-j475c.dts:
+# plus three upstream-tracked commits:
 # - aurora-silicon/linux#6698: enable dcpext2 and dcpext3 for rear USB-C displays
 # - aurora-silicon/linux#6686: enable SMC sensors (discover-temperatures, power rails) and mTPL
-# Drops out once both DT PRs land in an omacom/linux-aurora release.
-_commit=44a9acf07c79650921f460c5adc6c0b30027b885
+# - aurora-silicon/linux#6851: expose AVE busy_ns, active_sessions and frames in sysfs
+# Drops out once all three PRs land in an omacom/linux-aurora release.
+_commit=b4dcb303cbf6cec151b1b2615c6604a4532e6a33
 
 # 7.3 kernels require aura (not legacy m1n1-aurora or asahi-alarm's m1n1) so
 # Stage 2 populates apple,speaker-config and the 7.3 DT handoff properties.

@@ -18,11 +18,12 @@ the T6021 encoder firmware and display hand-off upstream. The edge image
 installs `linux-aurora` 7.3 from `smartroom/pkgbuilds/linux-aurora`
 (smartroomtesting/linux `smartroom/aurora-7.3.0-18`: upstream
 `omacom/linux-aurora` tag `aurora-7.3.0-18`
-(`18caeca808316c32f1d53c90d917a5cb3a557261`) plus two Mac Studio (M2 Max,
-J475c) device-tree commits touching only `t6021-j475c.dts`: `dcpext2`/`dcpext3`
-rear USB-C display wiring (`aurora-silicon/linux#6698`) and SMC sensors + `mTPL`
-(`aurora-silicon/linux#6686`), packaged as `7.3.0.aurora18.sredge1-1`, commit
-`44a9acf07c79650921f460c5adc6c0b30027b885`). The commit is named once as
+(`18caeca808316c32f1d53c90d917a5cb3a557261`) plus three upstream-tracked commits:
+two Mac Studio (M2 Max, J475c) device-tree commits (`dcpext2`/`dcpext3` rear
+USB-C display wiring, `aurora-silicon/linux#6698`, and SMC sensors + `mTPL`,
+`aurora-silicon/linux#6686`) plus Apple AVE sysfs usage counters
+(`aurora-silicon/linux#6851`), packaged as `7.3.0.aurora18.sredge2-1`, commit
+`b4dcb303cbf6cec151b1b2615c6604a4532e6a33`). The commit is named once as
 `_commit` at the top of its PKGBUILD and signed into the SmartRoom repo in
 place of the channel kernel. See [smartroom/docs/carried-packages.md](smartroom/docs/carried-packages.md)
 for the maintained build, re-sync, upstream PR tracking, and release-pinning
@@ -43,7 +44,7 @@ PKGBUILD.
 
 | Package | Source we build | Why not the channel's | Drop when |
 | --- | --- | --- | --- |
-| `linux-aurora` 7.3 | smartroomtesting/linux `smartroom/aurora-7.3.0-18` `44a9acf0` (`smartroom/pkgbuilds/linux-aurora`) | Upstream `omacom/linux-aurora` `aurora-7.3.0-18` (`18caeca8`) lacks our two J475c `t6021-j475c.dts` commits (`dcpext2`/`dcpext3` rear USB-C displays and SMC sensors + `mTPL`) | Both `aurora-silicon/linux#6698` and `aurora-silicon/linux#6686` land in an `omacom/linux-aurora` release |
+| `linux-aurora` 7.3 | smartroomtesting/linux `smartroom/aurora-7.3.0-18` `b4dcb303` (`smartroom/pkgbuilds/linux-aurora`) | Upstream `omacom/linux-aurora` `aurora-7.3.0-18` (`18caeca8`) lacks our two J475c `t6021-j475c.dts` commits (`dcpext2`/`dcpext3` rear USB-C displays and SMC sensors + `mTPL`) and Apple AVE sysfs usage counters (`busy_ns`, `active_sessions`, `frames`) | `aurora-silicon/linux#6698`, `#6686`, and `#6851` all land in an `omacom/linux-aurora` release |
 | `chromium-smartroom` 159.0.8154.58 | Omarchy stable Chromium plus `sr-0001`..`sr-0016`, Debian Bullseye arm64 sysroot, bundled libraries (`smartroom/pkgbuilds/chromium-smartroom`; `BUILT` names the package the image pins) | Omarchy's Chromium has no direct V4L2 decode and encode for AVD and AVE | Omarchy's Chromium carries V4L2 decode and encode for AVD/AVE (the `sr-0001`..`sr-0007` changes are prepared for Chromium main) |
 | `v4l2loopback-aurora` | Upstream v4l2loopback `v0.15.4` against our `linux-aurora-headers` with LLVM 20 (`smartroom/pkgbuilds/v4l2loopback-aurora`) | A prebuilt module for exactly our kernel (the room's network camera, `/dev/video30`); rebuilt with every `linux-aurora` build | `omacom/omarchy-pkgs#5927` ships the upstream package for our `linux-aurora` release (once we drop the carried kernel) |
 

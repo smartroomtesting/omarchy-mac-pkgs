@@ -47,6 +47,7 @@ fail() { echo "FAIL linux-aurora-pkg: $*" >&2; exit 1; }
 for link in \
   "https://github.com/aurora-silicon/linux/pull/6698" \
   "https://github.com/aurora-silicon/linux/pull/6686" \
+  "https://github.com/aurora-silicon/linux/pull/6851" \
   "https://github.com/omacom/omarchy-pkgs/pull/5927"
 do
   grep -Fq "$link" "$proc" || fail "carried-packages.md missing upstream PR link: $link"
