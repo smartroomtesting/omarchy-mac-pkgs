@@ -8,23 +8,25 @@
 # for Macs on the Omarchy edge channel. It reaches rc and stable only after
 # cold-boot qualification on M1 and M2.
 
-# 7.3 on omacom/linux-aurora aurora-7.3.0-18 plus SmartRoom's four upstream-
-# tracked commits (three J475c DT commits and AVE sysfs usage counters). Sorts
-# above upstream 7.3.0.aurora18-2 and below 7.3.0.aurora19-1.
-# The kernel release is 7.3.0-18.sredge3-1-ARCH.
+# 7.3 on omacom/linux-aurora aurora-7.3.0-18 plus SmartRoom's five upstream-
+# tracked commits (three J475c DT commits, AVE sysfs usage counters, and the
+# apple-dcp dropped Type-C sink recovery fix across CRTC poweroff). Sorts above
+# upstream 7.3.0.aurora18-2 and below 7.3.0.aurora19-1.
+# The kernel release is 7.3.0-18.sredge4-1-ARCH.
 _auroraver=7.3.0
-_aurorarel=18.sredge3
+_aurorarel=18.sredge4
 pkgrel=1
 
 # Immutable pin on smartroomtesting/linux branch smartroom/aurora-7.3.0-18:
 # omacom/linux-aurora tag aurora-7.3.0-18 (18caeca808316c32f1d53c90d917a5cb3a557261)
-# plus four upstream-tracked commits:
+# plus five upstream-tracked commits:
 # - aurora-silicon/linux#6698: enable dcpext2 and dcpext3 for rear USB-C displays
 # - aurora-silicon/linux#6686: enable SMC sensors (discover-temperatures, power rails) and mTPL
 # - aurora-silicon/linux#6851: expose AVE busy_ns, active_sessions and frames in sysfs
 # - t6021-j475c: wire dpaudio3 (0x6a, ps_dpa3) and dpaudio4 (0x6c, ps_dpa4) to dcpext2/dcpext3
-# Drops out once all four commits land in an omacom/linux-aurora release.
-_commit=9f08cc12f85e75da73dbf883352d85d697688445
+# - drm/apple: keep dropped Type-C sink recovery active across CRTC poweroff
+# Drops out once all five commits land in an omacom/linux-aurora release.
+_commit=9b1f4493ab88b601bf3b3dea586b2952e982d463
 
 # 7.3 kernels require aura (not legacy m1n1-aurora or asahi-alarm's m1n1) so
 # Stage 2 populates apple,speaker-config and the 7.3 DT handoff properties.
