@@ -11,21 +11,27 @@ carry below and the edge boot packages. The older
 
 `omarchy-apple-silicon-boot-check` already accepts `aura` as the bootloader
 for `linux-aurora` (it refuses a root that has both `aura` and
-`m1n1-aurora`). No change to that check was required for `aura`. Our carried
-`aura` package has been retired: the edge image now takes `aura` directly from
-Omarchy's `edge` channel (`1.0.0b21.r69.g8785b07e-1` and newer), which carries
-the T6021 encoder firmware and display hand-off upstream. The edge image
+`m1n1-aurora`). No change to that check was required for `aura`. The edge image
+carries `aura` from `smartroom/pkgbuilds/aura` (smartroomtesting/aura
+`smartroom/aura-1.0.0b21.r69`: upstream Omarchy edge `aura-1.0.0b21.r69-1`
+(`7cbf02da6af806959ec9d7236feaa0a1dfa5e4d4`) plus upstream
+`aurora-silicon/aura#995` (`72fa0727f44c0bcd7cc9f4f0c740758dac5da603`) so T602x
+SIO protocol-9 firmware receives protocol-9 boot tables in the 1 TiB window and
+does not crash on DisplayPort/HDMI audio, packaged as
+`1.0.0b21.r69.g8785b07e.sredge1-1`, commit
+`658d4ccf994eab39272cf6c64fbedd3d21dc33ca`). The edge image
 installs `linux-aurora` 7.3 from `smartroom/pkgbuilds/linux-aurora`
 (smartroomtesting/linux `smartroom/aurora-7.3.0-18`: upstream
 `omacom/linux-aurora` tag `aurora-7.3.0-18`
-(`18caeca808316c32f1d53c90d917a5cb3a557261`) plus three upstream-tracked commits:
-two Mac Studio (M2 Max, J475c) device-tree commits (`dcpext2`/`dcpext3` rear
-USB-C display wiring, `aurora-silicon/linux#6698`, and SMC sensors + `mTPL`,
-`aurora-silicon/linux#6686`) plus Apple AVE sysfs usage counters
-(`aurora-silicon/linux#6851`), packaged as `7.3.0.aurora18.sredge2-1`, commit
-`b4dcb303cbf6cec151b1b2615c6604a4532e6a33`). The commit is named once as
-`_commit` at the top of its PKGBUILD and signed into the SmartRoom repo in
-place of the channel kernel. See [smartroom/docs/carried-packages.md](smartroom/docs/carried-packages.md)
+(`18caeca808316c32f1d53c90d917a5cb3a557261`) plus four upstream-tracked commits:
+three Mac Studio (M2 Max, J475c) device-tree commits (`dcpext2`/`dcpext3` rear
+USB-C display wiring, `aurora-silicon/linux#6698`, SMC sensors + `mTPL`,
+`aurora-silicon/linux#6686`, and `dpaudio3`/`dpaudio4` audio wiring for
+`dcpext2`/`dcpext3`) plus Apple AVE sysfs usage counters
+(`aurora-silicon/linux#6851`), packaged as `7.3.0.aurora18.sredge3-1`, commit
+`9f08cc12f85e75da73dbf883352d85d697688445`). The commit is named once as
+`_commit` at the top of each PKGBUILD and signed into the SmartRoom repo in
+place of the channel packages. See [smartroom/docs/carried-packages.md](smartroom/docs/carried-packages.md)
 for the maintained build, re-sync, upstream PR tracking, and release-pinning
 process for every carried package.
 
@@ -44,7 +50,8 @@ PKGBUILD.
 
 | Package | Source we build | Why not the channel's | Drop when |
 | --- | --- | --- | --- |
-| `linux-aurora` 7.3 | smartroomtesting/linux `smartroom/aurora-7.3.0-18` `b4dcb303` (`smartroom/pkgbuilds/linux-aurora`) | Upstream `omacom/linux-aurora` `aurora-7.3.0-18` (`18caeca8`) lacks our two J475c `t6021-j475c.dts` commits (`dcpext2`/`dcpext3` rear USB-C displays and SMC sensors + `mTPL`) and Apple AVE sysfs usage counters (`busy_ns`, `active_sessions`, `frames`) | `aurora-silicon/linux#6698`, `#6686`, and `#6851` all land in an `omacom/linux-aurora` release |
+| `aura` | smartroomtesting/aura `smartroom/aura-1.0.0b21.r69` `658d4ccf` (`smartroom/pkgbuilds/aura`) | Upstream Omarchy edge `aura 1.0.0b21.r69.g8785b07e-1` (`7cbf02da`) lacks `aurora-silicon/aura#995` (T602x protocol-9 SIO boot tables in the 1 TiB high window), crashing SIO on first DisplayPort/HDMI audio `dmaengine_slave_config` | `aurora-silicon/aura#995` lands in an Omarchy edge `aura` release |
+| `linux-aurora` 7.3 | smartroomtesting/linux `smartroom/aurora-7.3.0-18` `9f08cc12` (`smartroom/pkgbuilds/linux-aurora`) | Upstream `omacom/linux-aurora` `aurora-7.3.0-18` (`18caeca8`) lacks our three J475c `t6021-j475c.dts` commits (`dcpext2`/`dcpext3` rear USB-C displays, SMC sensors + `mTPL`, and `dpaudio3`/`dpaudio4` audio wiring for `dcpext2`/`dcpext3`) and Apple AVE sysfs usage counters (`busy_ns`, `active_sessions`, `frames`) | `aurora-silicon/linux#6698`, `#6686`, `#6851`, and J475c `dpaudio3`/`dpaudio4` all land in an `omacom/linux-aurora` release |
 | `chromium-smartroom` 159.0.8154.58 | Omarchy stable Chromium plus `sr-0001`..`sr-0016`, Debian Bullseye arm64 sysroot, bundled libraries (`smartroom/pkgbuilds/chromium-smartroom`; `BUILT` names the package the image pins) | Omarchy's Chromium has no direct V4L2 decode and encode for AVD and AVE | Omarchy's Chromium carries V4L2 decode and encode for AVD/AVE (the `sr-0001`..`sr-0007` changes are prepared for Chromium main) |
 | `v4l2loopback-aurora` | Upstream v4l2loopback `v0.15.4` against our `linux-aurora-headers` with LLVM 20 (`smartroom/pkgbuilds/v4l2loopback-aurora`) | A prebuilt module for exactly our kernel (the room's network camera, `/dev/video30`); rebuilt with every `linux-aurora` build | `omacom/omarchy-pkgs#5927` ships the upstream package for our `linux-aurora` release (once we drop the carried kernel) |
 
