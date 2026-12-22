@@ -4,7 +4,7 @@
 #           (another repository's file, a branch, upstream tooling);
 #           a fourth field limits it to the docs whose path matches
 #   lineref a line that is not a source line reference
-ref	^smartroom/(edge|main|aurora-7\.3\.0-18|upstream-main)$	a git branch name, not a path
+ref	^smartroom/(edge|main|aurora-7\.3\.0-18|aura-1\.0\.0b21\.r69|upstream-main)$	a git branch name, not a path
 ref	^smartroom/(build-packages|build-image|release-pack|desk-check|mac/smartroom-boot-os|room/prebuilt\.sha256)$	omarchy-mac-installer's tools and pins, named as the installer's
 ref	^test/smartroom-release(/all)?$	the firmware repo's release-tool tests, named as the firmware's	^CARRY\.md$
 ref	^tools/aurora-sep/aurora-touchid/fprintd-aurora\.conf$	a file of iconidentify/aurora-linux, named with that repository and commit	^omarchy-mac/ORIGINS\.md$
