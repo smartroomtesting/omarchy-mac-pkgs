@@ -8,19 +8,21 @@
 # for Macs on the Omarchy edge channel. It reaches rc and stable only after
 # cold-boot qualification on M1 and M2.
 
-# 7.3 on omacom/linux-aurora aurora-7.3.0-18 plus SmartRoom's seven upstream-
-# tracked commits (three J475c DT commits, AVE sysfs usage counters, the
-# apple-dcp dropped Type-C sink recovery fix across CRTC poweroff, and two
-# apple-dcp fixed HDMI standby-hold and zero-modes hotplug recovery commits).
+# 7.3 on omacom/linux-aurora aurora-7.3.0-18 plus SmartRoom's thirteen
+# carried commits (three J475c DT commits, AVE sysfs usage counters, the
+# apple-dcp dropped Type-C sink recovery fix across CRTC poweroff, two
+# apple-dcp fixed HDMI standby-hold and zero-modes hotplug recovery commits,
+# and six apple-dcp/tipd multi-display Type-C wake, route-recovery, legacy
+# EDID, sticky IRQ_HPD, and AFK DPDEV_ENDPOINT fixes).
 # Sorts above upstream 7.3.0.aurora18-2 and below 7.3.0.aurora19-1.
-# The kernel release is 7.3.0-18.sredge5-1-ARCH.
+# The kernel release is 7.3.0-18.sredge6-1-ARCH.
 _auroraver=7.3.0
-_aurorarel=18.sredge5
+_aurorarel=18.sredge6
 pkgrel=1
 
-# Immutable pin on smartroomtesting/linux branch smartroom/aurora-7.3.0-18:
+# Immutable pin on smartroomtesting/linux (branched from smartroom/aurora-7.3.0-18):
 # omacom/linux-aurora tag aurora-7.3.0-18 (18caeca808316c32f1d53c90d917a5cb3a557261)
-# plus seven upstream-tracked commits:
+# plus thirteen carried commits:
 # - aurora-silicon/linux#6698: enable dcpext2 and dcpext3 for rear USB-C displays
 # - aurora-silicon/linux#6686: enable SMC sensors (discover-temperatures, power rails) and mTPL
 # - aurora-silicon/linux#6851: expose AVE busy_ns, active_sessions and frames in sysfs
@@ -28,8 +30,14 @@ pkgrel=1
 # - drm/apple: keep dropped Type-C sink recovery active across CRTC poweroff
 # - drm/apple: do not arm HDMI standby hold on disconnected or mode-less outputs
 # - drm/apple: recover fixed HDMI sinks reporting zero valid modes on hotplug
-# Drops out once all seven commits land in an omacom/linux-aurora release.
-_commit=1cf4c052e1173c82a192e741a47e45a1ca975a54
+# - drm/apple: keep routed direct Type-C ports on their owner CRTC and guard unstable swaps
+# - drm/apple: unwind dcp_dptx_park() state on error and reconnect restored follow routes
+# - drm/apple: recover DCP 12.3/13.5 Type-C pipelines after route-enable failure or link fault
+# - drm/apple: fix legacy DCP EDID retry, late_notify re-arm, and AV-rebind EDID wipe
+# - usb: typec: tipd: forward repeated CD321x sticky IRQ_HPD attentions to fabric mux
+# - drm/apple: bind unmatched DPDEV_ENDPOINT services on DCP 12.3/13.5 with reusable slots
+# Drops out once all thirteen commits land in an omacom/linux-aurora release.
+_commit=ad2641f1ce98031d5e9117ffce430c4434d5e0ae
 
 # 7.3 kernels require aura (not legacy m1n1-aurora or asahi-alarm's m1n1) so
 # Stage 2 populates apple,speaker-config and the 7.3 DT handoff properties.

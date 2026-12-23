@@ -23,18 +23,26 @@ does not crash on DisplayPort/HDMI audio, packaged as
 installs `linux-aurora` 7.3 from `smartroom/pkgbuilds/linux-aurora`
 (smartroomtesting/linux `smartroom/aurora-7.3.0-18`: upstream
 `omacom/linux-aurora` tag `aurora-7.3.0-18`
-(`18caeca808316c32f1d53c90d917a5cb3a557261`) plus seven upstream-tracked commits:
-three Mac Studio (M2 Max, J475c) device-tree commits (`dcpext2`/`dcpext3` rear
-USB-C display wiring, `aurora-silicon/linux#6698`, SMC sensors + `mTPL`,
+(`18caeca808316c32f1d53c90d917a5cb3a557261`) plus thirteen carried commits:
+three Mac Studio (M2 Max, J475c) device-tree commits (`dcpext2`/`dcpext3`
+rear USB-C display wiring, `aurora-silicon/linux#6698`, SMC sensors + `mTPL`,
 `aurora-silicon/linux#6686`, and `dpaudio3`/`dpaudio4` audio wiring for
 `dcpext2`/`dcpext3`), Apple AVE sysfs usage counters
 (`aurora-silicon/linux#6851`), the `apple-dcp` fix keeping dropped Type-C
-sink recovery active across CRTC poweroff (Fixes `2668e025c932`), and two
+sink recovery active across CRTC poweroff (Fixes `2668e025c932`), two
 `apple-dcp` fixed HDMI recovery commits (preventing `hdmi_crtc_off` standby
 hold on disconnected or mode-less outputs, Fixes `1ec5949923ba`, and bounded
 re-probe recovery when a slow-waking fixed HDMI sink reports connected with
-zero valid modes), packaged as `7.3.0.aurora18.sredge5-1`, commit
-`1cf4c052e1173c82a192e741a47e45a1ca975a54`). The commit is named once as
+zero valid modes), and six `apple-dcp`/`tipd` Type-C multi-display wake
+recovery commits (keeping routed direct Type-C ports on their owner CRTC and
+guarding unstable follow swaps, unwinding `dcp_dptx_park()` error state and
+reconnecting restored follow routes, recovering DCP 12.3/13.5 Type-C pipelines
+after route-enable failure or link fault, fixing legacy DCP EDID retry /
+`late_notify` re-arm / AV-rebind EDID wipe, forwarding repeated CD321x sticky
+`IRQ_HPD` attentions to the fabric mux, and binding unmatched `DPDEV_ENDPOINT`
+services on DCP 12.3/13.5 with reusable slots), packaged as
+`7.3.0.aurora18.sredge6-1`, commit
+`ad2641f1ce98031d5e9117ffce430c4434d5e0ae`). The commit is named once as
 `_commit` at the top of each PKGBUILD and signed into the SmartRoom repo in
 place of the channel packages. See [smartroom/docs/carried-packages.md](smartroom/docs/carried-packages.md)
 for the maintained build, re-sync, upstream PR tracking, and release-pinning
@@ -56,7 +64,7 @@ PKGBUILD.
 | Package | Source we build | Why not the channel's | Drop when |
 | --- | --- | --- | --- |
 | `aura` | smartroomtesting/aura `smartroom/aura-1.0.0b21.r69` `658d4ccf` (`smartroom/pkgbuilds/aura`) | Upstream Omarchy edge `aura 1.0.0b21.r69.g8785b07e-1` (`7cbf02da`) lacks `aurora-silicon/aura#995` (T602x protocol-9 SIO boot tables in the 1 TiB high window), crashing SIO on first DisplayPort/HDMI audio `dmaengine_slave_config` | `aurora-silicon/aura#995` lands in an Omarchy edge `aura` release |
-| `linux-aurora` 7.3 | smartroomtesting/linux `smartroom/aurora-7.3.0-18` `1cf4c052` (`smartroom/pkgbuilds/linux-aurora`) | Upstream `omacom/linux-aurora` `aurora-7.3.0-18` (`18caeca8`) lacks our three J475c `t6021-j475c.dts` commits (`dcpext2`/`dcpext3` rear USB-C displays, SMC sensors + `mTPL`, and `dpaudio3`/`dpaudio4` audio wiring for `dcpext2`/`dcpext3`), Apple AVE sysfs usage counters (`busy_ns`, `active_sessions`, `frames`), the `apple-dcp` dropped Type-C sink CRTC poweroff recovery fix, and the two `apple-dcp` fixed HDMI standby-hold and zero-modes hotplug recovery fixes | `aurora-silicon/linux#6698`, `#6686`, `#6851`, J475c `dpaudio3`/`dpaudio4`, the `apple-dcp` dropped Type-C sink fix, and the two `apple-dcp` fixed HDMI recovery fixes all land in an `omacom/linux-aurora` release |
+| `linux-aurora` 7.3 | smartroomtesting/linux `smartroom/aurora-7.3.0-18` `ad2641f1` (`smartroom/pkgbuilds/linux-aurora`) | Upstream `omacom/linux-aurora` `aurora-7.3.0-18` (`18caeca8`) lacks our three J475c `t6021-j475c.dts` commits (`dcpext2`/`dcpext3` rear USB-C displays, SMC sensors + `mTPL`, and `dpaudio3`/`dpaudio4` audio wiring for `dcpext2`/`dcpext3`), Apple AVE sysfs usage counters (`busy_ns`, `active_sessions`, `frames`), the `apple-dcp` dropped Type-C sink CRTC poweroff recovery fix, the two `apple-dcp` fixed HDMI standby-hold and zero-modes hotplug recovery fixes, and six `apple-dcp`/`tipd` Type-C multi-display wake, route-recovery, legacy EDID, sticky `IRQ_HPD`, and AFK `DPDEV_ENDPOINT` fixes | `aurora-silicon/linux#6698`, `#6686`, `#6851`, J475c `dpaudio3`/`dpaudio4`, the `apple-dcp` dropped Type-C sink fix, the two `apple-dcp` fixed HDMI recovery fixes, and the six `apple-dcp`/`tipd` Type-C wake recovery fixes all land in an `omacom/linux-aurora` release |
 | `chromium-smartroom` 159.0.8154.58 | Omarchy stable Chromium plus `sr-0001`..`sr-0016`, Debian Bullseye arm64 sysroot, bundled libraries (`smartroom/pkgbuilds/chromium-smartroom`; `BUILT` names the package the image pins) | Omarchy's Chromium has no direct V4L2 decode and encode for AVD and AVE | Omarchy's Chromium carries V4L2 decode and encode for AVD/AVE (the `sr-0001`..`sr-0007` changes are prepared for Chromium main) |
 | `v4l2loopback-aurora` | Upstream v4l2loopback `v0.15.4` against our `linux-aurora-headers` with LLVM 20 (`smartroom/pkgbuilds/v4l2loopback-aurora`) | A prebuilt module for exactly our kernel (the room's network camera, `/dev/video30`); rebuilt with every `linux-aurora` build | `omacom/omarchy-pkgs#5927` ships the upstream package for our `linux-aurora` release (once we drop the carried kernel) |
 
