@@ -9,3 +9,8 @@ pkgbuild_sha256=7b42abbf6d4ed849be3d7525287fec53c21f2bb7b8cd563e34fb79962adeac50
 builddate=1797095910
 built_on=home-studio-heavy (lucas-test-m2max-studio, M2 Max), unprivileged build user, build-chromium-smartroom.sh prep then build
 rust=rustup 1.99.0-aarch64-unknown-linux-gnu (SR_RUST_SYSROOT)
+# The recipe changed after that build: pkgrel 2 generalizes chromium-v4l2.rules
+# for M1/M2 base (267100000.video-codec) and grants uaccess to all apple-ave
+# encoder nodes. The shipped package is still -1 until the next build, which
+# replaces the values above and drops this line.
+recipe_after_build=0c280da9ed68b529a1fd0314c5264338bd3ff830d38dcfb037ef5bf737a9b397

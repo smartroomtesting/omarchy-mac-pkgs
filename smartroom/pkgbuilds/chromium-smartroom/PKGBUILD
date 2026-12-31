@@ -13,7 +13,7 @@
 
 pkgname=chromium-smartroom
 pkgver=159.0.8154.58
-pkgrel=1
+pkgrel=2
 pkgdesc="Chromium (Omarchy stable) with Apple AVD/AVE V4L2 hardware decode and encode for SmartRoom"
 arch=('aarch64')
 url="https://www.chromium.org/Home"
@@ -145,7 +145,7 @@ sha256sums=(
   '14785ef091598166f20dcd3b787f0e945929db56150010febecc5c7fdf5349c6'
   '75fd6b0e64c7edccac18f5f4d96296f4435a77b3dc1d1008fc8fbdc976093605'
   '1b3ce6c3680ee141a0c976a928deb0bdae899666dbc2e49ac16d7fe5bc4128f4'
-  '6f804802f4ef24af2e1cf198854cc87560b4fb2085a869b288a4382a6fae865a'
+  'dbf86fb04d5cff227d5585c39bf1b32fb4d319b9f52b9b526bea3166f1fb9aa5'
   'ebf74154266d0b6d6cc957c413f845052c5fcfce7745befb8821595cdf3f7d49'
   'ded2abcb912ac4b6ad139e56384eea8f3b470cf57ecb0baa2c2d042df7575a23'
   'a41079e62008c016c179643f085107a55b095c8e2d64867b701ff0047951b0b6'

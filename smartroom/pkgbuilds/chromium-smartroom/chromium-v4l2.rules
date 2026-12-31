@@ -12,13 +12,19 @@
 # AVD (stateless request API): one decoder. sysfs name "avd", media
 # model "avd". Capture is NV12, and P010 after a 10-bit stream is set.
 # AVE (stateful mem2mem): sysfs name "apple-ave", card "Apple AVE
-# video encoder", NV12 in, stateful H.264 and HEVC out. The M2 has two
-# nodes, 40d100000.video-codec and 507100000.video-codec. Pin them by
-# platform address. A first-free index is wrong on a change event,
-# because the old symlink still exists when a PROGRAM helper runs, so
-# both nodes can pick the same slot. v4l2loopback cameras do not match.
+# video encoder", NV12 in, stateful H.264 and HEVC out. Grant seat
+# user access (uaccess) to every apple-ave node so desktop Chromium's
+# direct V4L2 scan works on any Apple Silicon Mac, and pin known
+# platform addresses to stable /dev/video-encN symlinks (M1/M2 base
+# at 267100000.video-codec; M1/M2 Pro/Max at 40d100000.video-codec
+# and 507100000.video-codec). A first-free index is wrong on a change
+# event, because the old symlink still exists when a PROGRAM helper
+# runs, so both nodes can pick the same slot. v4l2loopback cameras do
+# not match.
 
 ACTION=="add|change", SUBSYSTEM=="video4linux", ATTR{name}=="avd", SYMLINK+="video-dec0", TAG+="uaccess"
 ACTION=="add|change", SUBSYSTEM=="media", ATTR{model}=="avd", SYMLINK+="media-dec0", TAG+="uaccess"
+ACTION=="add|change", SUBSYSTEM=="video4linux", ATTR{name}=="apple-ave", TAG+="uaccess"
+ACTION=="add|change", SUBSYSTEM=="video4linux", ATTR{name}=="apple-ave", KERNELS=="267100000.video-codec", SYMLINK+="video-enc0", TAG+="uaccess"
 ACTION=="add|change", SUBSYSTEM=="video4linux", ATTR{name}=="apple-ave", KERNELS=="40d100000.video-codec", SYMLINK+="video-enc0", TAG+="uaccess"
 ACTION=="add|change", SUBSYSTEM=="video4linux", ATTR{name}=="apple-ave", KERNELS=="507100000.video-codec", SYMLINK+="video-enc1", TAG+="uaccess"
