@@ -1,0 +1,361 @@
+From: Lucas Goossen <lucas.goossen@hey.com>
+Subject: [PATCH] media/gpu/v4l2, dawn/vk & angle: enable zero-copy NV12/P010 decode under Skia Graphite Dawn Vulkan
+
+Under Skia Graphite Dawn Vulkan on Linux/Ozone, in-process V4L2 hardware
+video decode fails in four places:
+
+1. media/mojo/services/gpu_mojo_media_client_linux.cc:
+   GetPreferredRenderableFourccs() only advertises NV12/P010 for Ganesh
+   kVulkan and kGL, omitting kGraphiteDawn with kGraphiteDawnVulkan.
+   VideoDecoderPipeline::PickDecoderOutputFormat() therefore misses the
+   zero-copy V4L2 candidate, forcing NV12 through an ImageProcessor fallback
+   (which fails with kFailedToCreateVideoFrame / status=3 when GBM scanout
+   allocation fails, or adds an extra copy) and rejecting 10-bit P010 with
+   kFailedToCreateImageProcessor / status=6. Scope this change to in-process
+   V4L2 so OOP-VD and VA-API remain unchanged.
+
+2. media/gpu/chromeos/mailbox_video_frame_converter.{h,cc}:
+   GenerateSharedImage() unconditionally calls SetPrefersExternalSampler()
+   on Linux multi-planar video frames. On non-Android Skia Graphite Dawn,
+   PrefersExternalSampler() maps to wgpu::TextureFormat::OpaqueYCbCrAndroid
+   instead of per-plane Plane0/Plane1 views, causing Wayland compositing to
+   sample raw Y-luma in the red channel and RasterDecoder CopySharedImage to
+   fail with "Couldn't create SkImage from source shared image". Thread an
+   explicit use_per_plane_sampling parameter (no default, so every caller is
+   checked by the compiler) and enable it for in-process V4L2 under
+   kGraphiteDawn.
+
+3. third_party/dawn/src/dawn/native/vulkan/{PhysicalDeviceVk,SharedTextureMemoryVk}.cpp:
+   PhysicalDeviceVk does not advertise Feature::MultiPlanarFormatP010 when
+   VK_FORMAT_G10X6_B10X6R10X6_2PLANE_420_UNORM_3PACK16 and 16-bit unorm
+   sampling/filtering are supported, and SharedTextureMemoryVk's
+   DmaBufImporter lacks DRM_FORMAT_P010 mapping and unconditionally requests
+   wgpu::TextureUsage::RenderAttachment even for multi-planar YUV modifiers
+   that may lack VK_FORMAT_FEATURE_COLOR_ATTACHMENT_BIT (Dawn Vulkan does not
+   expose MultiPlanarRenderTargets or set VK_IMAGE_CREATE_EXTENDED_USAGE_BIT).
+   Feature-gate MultiPlanarFormatP010 in PhysicalDeviceVk, map DRM_FORMAT_P010
+   to R10X6BG10X6Biplanar420Unorm, and gate RenderAttachment on modifier
+   VK_FORMAT_FEATURE_COLOR_ATTACHMENT_BIT support.
+
+4. third_party/angle/src/common/linux/dma_buf_utils.{h,cpp}:
+   ANGLE maps DRM_FORMAT_R16 to GL_R16_EXT/VK_FORMAT_R16_UNORM but omits
+   DRM_FORMAT_GR1616 (GR32), causing per-plane P010 chroma plane imports into
+   ANGLE Vulkan (e.g., WebGL2 texImage2D(video)) to fail with EGL_BAD_PARAMETER.
+   Add DRM_FORMAT_GR1616 -> GL_RG16_EXT / VK_FORMAT_R16G16_UNORM mapping.
+
+Signed-off-by: Lucas Goossen <lucas.goossen@hey.com>
+---
+diff --git a/media/gpu/chromeos/mailbox_video_frame_converter.cc b/media/gpu/chromeos/mailbox_video_frame_converter.cc
+--- a/media/gpu/chromeos/mailbox_video_frame_converter.cc
++++ b/media/gpu/chromeos/mailbox_video_frame_converter.cc
+@@ -65,15 +65,17 @@
+ 
+ // static
+ std::unique_ptr<FrameResourceConverter> MailboxVideoFrameConverter::Create(
+-    scoped_refptr<gpu::SharedImageInterface> sii) {
++    scoped_refptr<gpu::SharedImageInterface> sii,
++    bool use_per_plane_sampling) {
+   return base::WrapUnique<FrameResourceConverter>(
+-      new MailboxVideoFrameConverter(std::move(sii)));
++      new MailboxVideoFrameConverter(std::move(sii), use_per_plane_sampling));
+ }
+ 
+ // static
+ std::unique_ptr<FrameResourceConverter> MailboxVideoFrameConverter::Create(
+     scoped_refptr<base::SingleThreadTaskRunner> gpu_task_runner,
+-    GetCommandBufferStubCB get_stub_cb) {
++    GetCommandBufferStubCB get_stub_cb,
++    bool use_per_plane_sampling) {
+   DCHECK(gpu_task_runner);
+   DCHECK(get_stub_cb);
+ 
+@@ -101,12 +103,14 @@
+     base::ScopedAllowBaseSyncPrimitivesOutsideBlockingScope allow_wait;
+     wait.Wait();
+   }
+-  return Create(std::move(sii));
++  return Create(std::move(sii), use_per_plane_sampling);
+ }
+ 
+ MailboxVideoFrameConverter::MailboxVideoFrameConverter(
+-    scoped_refptr<gpu::SharedImageInterface> sii)
+-    : shared_image_interface_(std::move(sii)) {
++    scoped_refptr<gpu::SharedImageInterface> sii,
++    bool use_per_plane_sampling)
++    : shared_image_interface_(std::move(sii)),
++      use_per_plane_sampling_(use_per_plane_sampling) {
+   DVLOGF(2);
+ }
+ 
+@@ -231,8 +235,10 @@
+   }
+ #if BUILDFLAG(IS_CHROMEOS) || BUILDFLAG(IS_LINUX)
+   // If format is true multiplanar format, we prefer external sampler on
+-  // ChromeOS and Linux.
+-  if (si_format->is_multi_plane()) {
++  // ChromeOS and Linux, unless the active Skia backend requires per-plane
++  // sampling (Skia Graphite Dawn on Linux maps PrefersExternalSampler() to
++  // Android-only OpaqueYCbCrAndroid instead of per-plane Plane0/Plane1 views).
++  if (si_format->is_multi_plane() && !use_per_plane_sampling_) {
+     si_format->SetPrefersExternalSampler();
+   }
+ #endif
+diff --git a/media/gpu/chromeos/mailbox_video_frame_converter.h b/media/gpu/chromeos/mailbox_video_frame_converter.h
+--- a/media/gpu/chromeos/mailbox_video_frame_converter.h
++++ b/media/gpu/chromeos/mailbox_video_frame_converter.h
+@@ -51,9 +51,11 @@
+   // Creates a MailboxVideoFrameConverter instance in gpu process.
+   static std::unique_ptr<FrameResourceConverter> Create(
+       scoped_refptr<base::SingleThreadTaskRunner> gpu_task_runner,
+-      GetCommandBufferStubCB get_stub_cb);
++      GetCommandBufferStubCB get_stub_cb,
++      bool use_per_plane_sampling);
+   static std::unique_ptr<FrameResourceConverter> Create(
+-      scoped_refptr<gpu::SharedImageInterface> sii);
++      scoped_refptr<gpu::SharedImageInterface> sii,
++      bool use_per_plane_sampling);
+ 
+   MailboxVideoFrameConverter(const MailboxVideoFrameConverter&) = delete;
+   MailboxVideoFrameConverter& operator=(const MailboxVideoFrameConverter&) =
+@@ -66,8 +68,8 @@
+   // Use FrameResource::unique_id() as internal frame indexing.
+   using UniqueID = decltype(std::declval<FrameResource>().unique_id());
+ 
+-  explicit MailboxVideoFrameConverter(
+-      scoped_refptr<gpu::SharedImageInterface> sii);
++  MailboxVideoFrameConverter(scoped_refptr<gpu::SharedImageInterface> sii,
++                             bool use_per_plane_sampling);
+   ~MailboxVideoFrameConverter() override;
+ 
+   // FrameResourceConverter implementation.
+@@ -115,6 +117,7 @@
+       scoped_refptr<gpu::ClientSharedImage> client_shared_image);
+ 
+   const scoped_refptr<gpu::SharedImageInterface> shared_image_interface_;
++  const bool use_per_plane_sampling_;
+ 
+   // Mapping from the unique id of the frame to its corresponding SharedImage.
+   // The ClientSharedImage are also referenced the unwrapped FrameResources so
+diff --git a/media/gpu/chromeos/mailbox_video_frame_converter_unittest.cc b/media/gpu/chromeos/mailbox_video_frame_converter_unittest.cc
+--- a/media/gpu/chromeos/mailbox_video_frame_converter_unittest.cc
++++ b/media/gpu/chromeos/mailbox_video_frame_converter_unittest.cc
+@@ -241,7 +241,8 @@
+         base::MakeRefCounted<StrictMock<MockSharedImageInterface>>();
+     mock_shared_image_interface_ = mock_shared_image_interface.get();
+     converter_ = MailboxVideoFrameConverter::Create(
+-        std::move(mock_shared_image_interface));
++        std::move(mock_shared_image_interface),
++        /*use_per_plane_sampling=*/false);
+     converter_->Initialize(
+         /*parent_task_runner=*/base::SingleThreadTaskRunner::
+             GetCurrentDefault(),
+diff --git a/media/mojo/services/gpu_mojo_media_client_cros.cc b/media/mojo/services/gpu_mojo_media_client_cros.cc
+--- a/media/mojo/services/gpu_mojo_media_client_cros.cc
++++ b/media/mojo/services/gpu_mojo_media_client_cros.cc
+@@ -79,7 +79,8 @@
+       case VideoDecoderType::kV4L2: {
+         auto frame_pool = std::make_unique<PlatformVideoFramePool>();
+         auto frame_converter = MailboxVideoFrameConverter::Create(
+-            gpu_task_runner_, traits.get_command_buffer_stub_cb);
++            gpu_task_runner_, traits.get_command_buffer_stub_cb,
++            /*use_per_plane_sampling=*/false);
+         return VideoDecoderPipeline::Create(
+             gpu_workarounds_, traits.task_runner, std::move(frame_pool),
+             std::move(frame_converter),
+diff --git a/media/mojo/services/gpu_mojo_media_client_linux.cc b/media/mojo/services/gpu_mojo_media_client_linux.cc
+--- a/media/mojo/services/gpu_mojo_media_client_linux.cc
++++ b/media/mojo/services/gpu_mojo_media_client_linux.cc
+@@ -10,6 +10,8 @@
+ #include "base/task/sequenced_task_runner.h"
+ #include "components/viz/common/resources/shared_image_format.h"
+ #include "gpu/config/gpu_feature_info.h"
++#include "gpu/config/gpu_info.h"
++#include "gpu/config/gpu_preferences.h"
+ #include "media/base/audio_decoder.h"
+ #include "media/base/audio_encoder.h"
+ #include "media/base/decoder.h"
+@@ -40,11 +42,13 @@
+ 
+ std::vector<Fourcc> GetPreferredRenderableFourccs(
+     const gpu::GpuPreferences& gpu_preferences,
+-    const gpu::GpuFeatureInfo& gpu_feature_info) {
++    const gpu::GpuFeatureInfo& gpu_feature_info,
++    bool enable_graphite_dawn_vulkan_zero_copy) {
+   std::vector<Fourcc> renderable_fourccs;
+ #if BUILDFLAG(ENABLE_VULKAN)
+   // Support for zero-copy NV12/P010 textures preferentially.
+-  if (gpu_preferences.gr_context_type == gpu::GrContextType::kVulkan) {
++  if (gpu_preferences.gr_context_type == gpu::GrContextType::kVulkan ||
++      enable_graphite_dawn_vulkan_zero_copy) {
+     renderable_fourccs.emplace_back(Fourcc::NV12);
+     renderable_fourccs.emplace_back(Fourcc::P010);
+   } else
+@@ -178,19 +182,40 @@
+         return VideoDecoderPipeline::Create(
+             gpu_workarounds_, traits.task_runner, /*frame_pool=*/nullptr,
+             std::move(frame_converter),
+-            GetPreferredRenderableFourccs(gpu_preferences_, gpu_feature_info_),
++            GetPreferredRenderableFourccs(
++                gpu_preferences_, gpu_feature_info_,
++                /*enable_graphite_dawn_vulkan_zero_copy=*/false),
+             traits.media_log->Clone(), std::move(traits.oop_video_decoder),
+             /*in_video_decoder_process=*/false);
+       }
+       case VideoDecoderType::kVaapi:
+       case VideoDecoderType::kV4L2: {
+         auto frame_pool = std::make_unique<PlatformVideoFramePool>();
++        const bool is_v4l2 = (decoder_type == VideoDecoderType::kV4L2);
++        // On Linux Skia Graphite Dawn (any Dawn backend),
++        // PrefersExternalSampler() maps to Android-only OpaqueYCbCrAndroid,
++        // so in-process V4L2 frames must sample per-plane instead. Zero-copy
++        // NV12/P010 fourccs are advertised only for Dawn Vulkan where
++        // SharedTextureMemory DMA-BUF import supports them. VA-API and OOP-VD
++        // keep existing behavior untouched.
++        const bool enable_graphite_dawn_vulkan_zero_copy =
++            is_v4l2 &&
++            gpu_preferences_.gr_context_type ==
++                gpu::GrContextType::kGraphiteDawn &&
++            gpu_info_.skia_backend_type ==
++                gpu::SkiaBackendType::kGraphiteDawnVulkan;
++        const bool use_per_plane_sampling =
++            is_v4l2 && gpu_preferences_.gr_context_type ==
++                           gpu::GrContextType::kGraphiteDawn;
+         auto frame_converter = MailboxVideoFrameConverter::Create(
+-            gpu_task_runner_, traits.get_command_buffer_stub_cb);
++            gpu_task_runner_, traits.get_command_buffer_stub_cb,
++            use_per_plane_sampling);
+         return VideoDecoderPipeline::Create(
+             gpu_workarounds_, traits.task_runner, std::move(frame_pool),
+             std::move(frame_converter),
+-            GetPreferredRenderableFourccs(gpu_preferences_, gpu_feature_info_),
++            GetPreferredRenderableFourccs(
++                gpu_preferences_, gpu_feature_info_,
++                enable_graphite_dawn_vulkan_zero_copy),
+             traits.media_log->Clone(), /*oop_video_decoder=*/{},
+             /*in_video_decoder_process=*/false);
+       }
+diff --git a/media/mojo/services/oop_video_decoder_factory_service.cc b/media/mojo/services/oop_video_decoder_factory_service.cc
+--- a/media/mojo/services/oop_video_decoder_factory_service.cc
++++ b/media/mojo/services/oop_video_decoder_factory_service.cc
+@@ -93,7 +93,8 @@
+     auto sii = shared_image_interface_ && !shared_image_interface_->IsLost()
+                    ? shared_image_interface_
+                    : nullptr;
+-    auto converter = MailboxVideoFrameConverter::Create(std::move(sii));
++    auto converter = MailboxVideoFrameConverter::Create(
++        std::move(sii), /*use_per_plane_sampling=*/false);
+     return VideoDecoderPipeline::Create(
+         gpu_driver_bug_workarounds_,
+         /*client_task_runner=*/std::move(task_runner),
+diff --git a/third_party/angle/src/common/linux/dma_buf_utils.cpp b/third_party/angle/src/common/linux/dma_buf_utils.cpp
+--- a/third_party/angle/src/common/linux/dma_buf_utils.cpp
++++ b/third_party/angle/src/common/linux/dma_buf_utils.cpp
+@@ -31,6 +31,8 @@
+             return GL_R16_EXT;
+         case DRM_FORMAT_GR88:
+             return GL_RG8_EXT;
++        case DRM_FORMAT_GR1616:
++            return GL_RG16_EXT;
+         case DRM_FORMAT_ABGR8888:
+             return GL_RGBA8;
+         case DRM_FORMAT_XBGR8888:
+@@ -95,6 +97,8 @@
+             return {DRM_FORMAT_R8};
+         case VK_FORMAT_R16_UNORM:
+             return {DRM_FORMAT_R16};
++        case VK_FORMAT_R16G16_UNORM:
++            return {DRM_FORMAT_GR1616};
+         case VK_FORMAT_R8G8_UNORM:
+         case VK_FORMAT_R8G8_SRGB:
+             return {DRM_FORMAT_GR88};
+@@ -129,6 +133,8 @@
+             return {VK_FORMAT_R8_UNORM, VK_FORMAT_R8_SRGB};
+         case DRM_FORMAT_R16:
+             return {VK_FORMAT_R16_UNORM};
++        case DRM_FORMAT_GR1616:
++            return {VK_FORMAT_R16G16_UNORM};
+         case DRM_FORMAT_GR88:
+             return {VK_FORMAT_R8G8_UNORM, VK_FORMAT_R8G8_SRGB};
+         case DRM_FORMAT_BGR888:
+diff --git a/third_party/angle/src/common/linux/dma_buf_utils.h b/third_party/angle/src/common/linux/dma_buf_utils.h
+--- a/third_party/angle/src/common/linux/dma_buf_utils.h
++++ b/third_party/angle/src/common/linux/dma_buf_utils.h
+@@ -26,6 +26,7 @@
+ #define DRM_FORMAT_R8 FOURCC('R', '8', ' ', ' ')
+ #define DRM_FORMAT_R16 FOURCC('R', '1', '6', ' ')
+ #define DRM_FORMAT_GR88 FOURCC('G', 'R', '8', '8')
++#define DRM_FORMAT_GR1616 FOURCC('G', 'R', '3', '2')
+ #define DRM_FORMAT_RGB565 FOURCC('R', 'G', '1', '6')
+ #define DRM_FORMAT_RGB888 FOURCC('R', 'G', '2', '4')
+ #define DRM_FORMAT_BGR888 FOURCC('B', 'G', '2', '4')
+diff --git a/third_party/dawn/src/dawn/native/vulkan/PhysicalDeviceVk.cpp b/third_party/dawn/src/dawn/native/vulkan/PhysicalDeviceVk.cpp
+--- a/third_party/dawn/src/dawn/native/vulkan/PhysicalDeviceVk.cpp
++++ b/third_party/dawn/src/dawn/native/vulkan/PhysicalDeviceVk.cpp
+@@ -505,6 +505,20 @@
+     if (allMultiplanarFormatsSupported) {
+         EnableFeature(Feature::DawnMultiPlanarFormats);
+         EnableFeature(Feature::MultiPlanarFormatExtendedUsages);
++
++        if (unorm16TextureFormatsSupported && unorm16FormatsFilterabilitySupported) {
++            VkFormatProperties p010Props;
++            mVulkanInstance->GetFunctions().GetPhysicalDeviceFormatProperties(
++                mVkPhysicalDevice, VK_FORMAT_G10X6_B10X6R10X6_2PLANE_420_UNORM_3PACK16, &p010Props);
++            if (IsSubset(static_cast<VkFormatFeatureFlags>(
++                             VK_FORMAT_FEATURE_SAMPLED_IMAGE_BIT |
++                             VK_FORMAT_FEATURE_SAMPLED_IMAGE_FILTER_LINEAR_BIT |
++                             VK_FORMAT_FEATURE_TRANSFER_SRC_BIT |
++                             VK_FORMAT_FEATURE_TRANSFER_DST_BIT),
++                         p010Props.optimalTilingFeatures)) {
++                EnableFeature(Feature::MultiPlanarFormatP010);
++            }
++        }
+     }
+ 
+     EnableFeature(Feature::TransientAttachments);
+diff --git a/third_party/dawn/src/dawn/native/vulkan/SharedTextureMemoryVk.cpp b/third_party/dawn/src/dawn/native/vulkan/SharedTextureMemoryVk.cpp
+--- a/third_party/dawn/src/dawn/native/vulkan/SharedTextureMemoryVk.cpp
++++ b/third_party/dawn/src/dawn/native/vulkan/SharedTextureMemoryVk.cpp
+@@ -84,6 +84,8 @@
+ constexpr auto kDrmFormatABGR16161616F =
+     DrmFourccCode('A', 'B', '4', 'H'); /* [63:0] A:B:G:R 16:16:16:16 little endian */
+ constexpr auto kDrmFormatNV12 = DrmFourccCode('N', 'V', '1', '2'); /* 2x2 subsampled Cr:Cb plane */
++constexpr auto kDrmFormatP010 =
++    DrmFourccCode('P', '0', '1', '0'); /* 2x2 subsampled Cr:Cb plane 10 bits per channel */
+ 
+ [[maybe_unused]] ResultOrValError<wgpu::TextureFormat> FormatFromDrmFormat(uint32_t drmFormat) {
+     switch (drmFormat) {
+@@ -103,6 +105,8 @@
+             return wgpu::TextureFormat::RGBA16Float;
+         case kDrmFormatNV12:
+             return wgpu::TextureFormat::R8BG8Biplanar420Unorm;
++        case kDrmFormatP010:
++            return wgpu::TextureFormat::R10X6BG10X6Biplanar420Unorm;
+         default:
+             return DAWN_VALIDATION_ERROR("Unsupported drm format %x.", drmFormat);
+     }
+@@ -401,8 +405,7 @@
+         DAWN_TRY_ASSIGN(properties.format, FormatFromDrmFormat(descriptor->drmFormat));
+ 
+         properties.usage = wgpu::TextureUsage::CopySrc | wgpu::TextureUsage::CopyDst |
+-                           wgpu::TextureUsage::TextureBinding |
+-                           wgpu::TextureUsage::RenderAttachment;
++                           wgpu::TextureUsage::TextureBinding;
+ 
+         DAWN_TRY_ASSIGN(internalFormat, device->GetInternalFormat(properties.format));
+         vkFormat = VulkanImageFormat(device, properties.format);
+@@ -414,6 +417,15 @@
+         DAWN_TRY_ASSIGN(drmModifierProps,
+                         GetFormatModifierProps(device->fn, vkPhysicalDevice, vkFormat,
+                                                descriptor->drmModifier));
++        // Only advertise RenderAttachment when the DRM modifier supports color
++        // attachments. Multi-planar YUV formats (NV12/P010) may lack
++        // VK_FORMAT_FEATURE_COLOR_ATTACHMENT_BIT, and Dawn's Vulkan backend
++        // does not expose Feature::MultiPlanarRenderTargets or set
++        // VK_IMAGE_CREATE_EXTENDED_USAGE_BIT on imported DMA-BUFs.
++        if ((drmModifierProps.drmFormatModifierTilingFeatures &
++             VK_FORMAT_FEATURE_COLOR_ATTACHMENT_BIT) != 0) {
++            properties.usage |= wgpu::TextureUsage::RenderAttachment;
++        }
+         // Only advertise StorageBinding when the DRM modifier supports storage images
+         // (and for BGRA8Unorm, also when VK_FORMAT_R8G8B8A8_UNORM supports storage on
+         // the same modifier for the BGRA storage polyfill view). Compressed modifiers

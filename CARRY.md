@@ -65,7 +65,7 @@ PKGBUILD.
 | --- | --- | --- | --- |
 | `aura` | smartroomtesting/aura `smartroom/aura-1.0.0b21.r69` `658d4ccf` (`smartroom/pkgbuilds/aura`) | Upstream Omarchy edge `aura 1.0.0b21.r69.g8785b07e-1` (`7cbf02da`) lacks `aurora-silicon/aura#995` (T602x protocol-9 SIO boot tables in the 1 TiB high window), crashing SIO on first DisplayPort/HDMI audio `dmaengine_slave_config` | `aurora-silicon/aura#995` lands in an Omarchy edge `aura` release |
 | `linux-aurora` 7.3 | smartroomtesting/linux `smartroom/aurora-7.3.0-18` `ad2641f1` (`smartroom/pkgbuilds/linux-aurora`) | Upstream `omacom/linux-aurora` `aurora-7.3.0-18` (`18caeca8`) lacks our three J475c `t6021-j475c.dts` commits (`dcpext2`/`dcpext3` rear USB-C displays, SMC sensors + `mTPL`, and `dpaudio3`/`dpaudio4` audio wiring for `dcpext2`/`dcpext3`), Apple AVE sysfs usage counters (`busy_ns`, `active_sessions`, `frames`), the `apple-dcp` dropped Type-C sink CRTC poweroff recovery fix, the two `apple-dcp` fixed HDMI standby-hold and zero-modes hotplug recovery fixes, and six `apple-dcp`/`tipd` Type-C multi-display wake, route-recovery, legacy EDID, sticky `IRQ_HPD`, and AFK `DPDEV_ENDPOINT` fixes | `aurora-silicon/linux#6698`, `#6686`, `#6851`, J475c `dpaudio3`/`dpaudio4`, the `apple-dcp` dropped Type-C sink fix, the two `apple-dcp` fixed HDMI recovery fixes, and the six `apple-dcp`/`tipd` Type-C wake recovery fixes all land in an `omacom/linux-aurora` release |
-| `chromium-smartroom` 159.0.8154.58 | Omarchy stable Chromium plus `sr-0001`..`sr-0016`, Debian Bullseye arm64 sysroot, bundled libraries (`smartroom/pkgbuilds/chromium-smartroom`; `BUILT` names the package the image pins) | Omarchy's Chromium has no direct V4L2 decode and encode for AVD and AVE | Omarchy's Chromium carries V4L2 decode and encode for AVD/AVE (the `sr-0001`..`sr-0007` changes are prepared for Chromium main) |
+| `chromium-smartroom` 159.0.8154.112 | Omarchy stable Chromium plus `sr-0001`..`sr-0017` (and verified upstream Graphite/Canvas2D/color PRs), Debian Bullseye arm64 sysroot, bundled libraries (`smartroom/pkgbuilds/chromium-smartroom`; `BUILT` names the package the image pins) | Omarchy's Chromium has no direct V4L2 decode and encode for AVD and AVE | Omarchy's Chromium carries V4L2 decode and encode for AVD/AVE (the `sr-0001`..`sr-0007` changes are prepared for Chromium main) |
 | `v4l2loopback-aurora` | Upstream v4l2loopback `v0.15.4` against our `linux-aurora-headers` with LLVM 20 (`smartroom/pkgbuilds/v4l2loopback-aurora`) | A prebuilt module for exactly our kernel (the room's network camera, `/dev/video30`); rebuilt with every `linux-aurora` build | `omacom/omarchy-pkgs#5927` ships the upstream package for our `linux-aurora` release (once we drop the carried kernel) |
 
 `chromium-smartroom` is a long compile (hours on a Studio), so the installer's
@@ -82,7 +82,7 @@ holds that record for the shipped build; the recipe test checks the PKGBUILD
 list against it). makepkg turns each `libfoo.so` into the version the build
 linked (for example `libgbm.so=1-64`), so pacman, and the image build with it,
 refuse a package set whose provider ships another soname. Codec libraries stay
-bundled in 159.0.8154.58, so `libsimdutf.so` is not a dependency. After each
+bundled in 159.0.8154.112, so `libsimdutf.so` is not a dependency. After each
 build: run `soname-depends` on the new package, write `NEEDED`, update
 `_soname_depends` if it changed, and drop `recipe_after_build` from `BUILT`
 when the shipped package matches the recipe.

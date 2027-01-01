@@ -1,12 +1,18 @@
-# soname-depends record of chromium-smartroom-159.0.8154.58-1-aarch64.pkg.tar.xz (5ee0e93a5a19109f90d7941a4e335068c27b0fffee84b348b7f77c98382459da)
+# soname-depends record of chromium-smartroom-159.0.8154.112-1-aarch64.pkg.tar.xz (b1e8ba6c9117c9fbd63991a89e0f260b215563e9140c90a17aa511b003e17aa8)
 # soname provider (- = no repository package provides this soname)
 ld-linux-aarch64.so.1 -
+libX11.so.6 -
+libXcomposite.so.1 -
+libXdamage.so.1 -
+libXext.so.6 -
+libXfixes.so.3 -
+libXrandr.so.2 -
 libasound.so.2 alsa-lib
 libatk-1.0.so.0 at-spi2-core
 libatk-bridge-2.0.so.0 at-spi2-core
 libatspi.so.0 at-spi2-core
-libcairo.so.2 cairo
 libc.so.6 -
+libcairo.so.2 cairo
 libcups.so.2 -
 libdbus-1.so.3 dbus
 libdl.so.2 -
@@ -24,11 +30,5 @@ libpango-1.0.so.0 pango
 libpthread.so.0 -
 libsmime3.so -
 libudev.so.1 systemd-libs
-libX11.so.6 -
 libxcb.so.1 -
-libXcomposite.so.1 -
-libXdamage.so.1 -
-libXext.so.6 -
-libXfixes.so.3 -
 libxkbcommon.so.0 libxkbcommon
-libXrandr.so.2 -

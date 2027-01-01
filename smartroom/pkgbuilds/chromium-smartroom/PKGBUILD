@@ -6,14 +6,15 @@
 # Arch shared-library drift such as simdutf).
 #
 # SmartRoom carry over upstream Omarchy stable:
-# - sr-0001..sr-0016: Apple AVD stateless decode, AVE stateful H.264/HEVC encode,
-#   and desktop Linux V4L2 GPU sandbox brokering.
+# - sr-0001..sr-0017: Apple AVD stateless decode (including zero-copy NV12/P010
+#   under Skia Graphite Dawn Vulkan), AVE stateful H.264/HEVC encode, and
+#   desktop Linux V4L2 GPU sandbox brokering.
 # - chromium-v4l2.rules / chromium-v4l2.install: udev symlinks for Apple AVD/AVE.
 # - use_vaapi=false, use_v4l2_codec=true, use_av1_hw_decoder=true.
 
 pkgname=chromium-smartroom
-pkgver=159.0.8154.58
-pkgrel=2
+pkgver=159.0.8154.112
+pkgrel=1
 pkgdesc="Chromium (Omarchy stable) with Apple AVD/AVE V4L2 hardware decode and encode for SmartRoom"
 arch=('aarch64')
 url="https://www.chromium.org/Home"
@@ -114,7 +115,12 @@ source=(
   chromium-158-skia-graphite-apple-vulkan-ssbo.patch
   chromium-158-linux-graphite-dawn-output-device.patch
   chromium-158-linux-graphite-dawn-vulkan-interop-and-perf.patch
-  chromium-159-linux-xb30-external-sampler.patch
+  chromium-159-dawn-dmabuf-optional-storage-binding.patch
+  chromium-159-linux-egl-bt709-hint.patch
+  chromium-159-linux-mappable-si-canvas2d.patch
+  chromium-159-paint-op-reader-word-volatile-copy.patch
+  chromium-159-ozone-dawn-shared-texture-cache.patch
+  chromium-159-skia-graphite-arm64-pgo.patch
   disable-google-api-warning.patch
   use-oauth2-client-switches-as-default.patch
   chromium-138-nodejs-version-check.patch
@@ -139,10 +145,11 @@ source=(
   sr-0014-room-Copy-V4L2-encoder-input-into-a-device-sized-.patch
   sr-0015-room-Accept-a-V4L2-encoder-without-the-frame-level.patch
   sr-0016-room-Copy-V4L2-encoder-input-into-driver-MMAP-buf.patch
+  sr-0017-media-gpu-v4l2-Enable-zero-copy-NV12-P010-under-Skia.patch
 )
 noextract=(chromium-$pkgver-lite.tar.xz)
 sha256sums=(
-  '14785ef091598166f20dcd3b787f0e945929db56150010febecc5c7fdf5349c6'
+  '3a8baafad4d3c8d02d4be08255a64494e5f00487aaeb678a1a15f33b91d8b9ba'
   '75fd6b0e64c7edccac18f5f4d96296f4435a77b3dc1d1008fc8fbdc976093605'
   '1b3ce6c3680ee141a0c976a928deb0bdae899666dbc2e49ac16d7fe5bc4128f4'
   'dbf86fb04d5cff227d5585c39bf1b32fb4d319b9f52b9b526bea3166f1fb9aa5'
@@ -154,8 +161,13 @@ sha256sums=(
   'c1f916f2893dad2fc085629661624902f234e33e60dbb9cb4f234692049cb9af'
   '4202c4606b6dcb940d9dbeea532656b11f94ab337c7abebe248338398037a6e5'
   '371c27fa0214092e37df5909aba78f99c3fb3fcddaeca58ca392947eba6e9ab4'
-  '4116fc22f2b43f50e044464e5b756b06bd60092f23988338a035345a1e1b240e'
-  '3a6ee6f0dc1c6960be62af4fd14c60647f908f8626aa61edac287ed7fc88e8e1'
+  'c167aaaf4ca36efefeaaed46b45f221c3bef19c607df98432f925eaa1d6d771c'
+  '442d61a927b0bd40c0a7927bf975b6ffce1eb83982ce6d574c4c448030d8cdd4'
+  '71c62934ad86dc38ff4667a17d12ce6db1e0a6db53c7296a837c42e47f97e4d7'
+  '5a426388ff5347a760656f7f5d5bc0848a379f8f263cf79e7ef590d918de4791'
+  'fbf364886bd5dc209ab24b21a519c29e9d65426b8f2671818286940c1217330d'
+  '95c22580b3953c68ed06950ed429ed43f9ad86da6cf42b4ce5a81a5a6d5dc70e'
+  'b4a3404d44df0f42a115fb91c28ee1c4ac39cf97c5a57d8e9e0f3a6da8762179'
   '5bb33c07e68b165072dc3c60a51e3a2e670f127278a9977fe142ab0414ae6dfb'
   '9343afa1a4308a7cfb3317229f5aff7778688debcc03c4a74a85908aa1d0cc3a'
   '11a96ffa21448ec4c63dd5c8d6795a1998d8e5cd5a689d91aea4d2bdd13fb06e'
@@ -180,6 +192,7 @@ sha256sums=(
   '79184d8b2139f41e6f3646f841cd37204257c9d889d9d5aa80fd7fcbe363fa0b'
   '59230120edeae79a3b9741f473157d16f4aac98771bc66f19889032bef3ac1c6'
   '291a119268aa5285c38c0ef6202fcfc77cc0d1aaaf0d40b590c23081b7f8c926'
+  '834c4fc49431d4b667677b148056bb1197ae5ea6ecb56f443df8e61ea6f6b451'
 )
 
 prepare() {
@@ -197,7 +210,36 @@ prepare() {
   install -m644 -t "$_sysroot/usr/include/linux" \
     /usr/include/linux/{media,v4l2-common,v4l2-controls,videodev2}.h
 
-  # Upstream Omarchy patches (stable 159)
+  # Fetch Chromium's Linux PGO profile and merge with Chromium's ARM64
+  # Graphite-trained profile (1:1 by total block count) so skia_graphite_private
+  # gets ARM64 Graphite PGO while the rest of the browser keeps Linux PGO.
+  local _profile=$(<chrome/build/linux.pgo.txt)
+  [[ $_profile =~ ^chrome-linux-[A-Za-z0-9._-]+\.profdata$ ]]
+  mkdir -p chrome/build/pgo_profiles
+  curl -fsSL --retry 3 -o "chrome/build/pgo_profiles/$_profile" \
+    "https://storage.googleapis.com/chromium-optimization-profiles/pgo_profiles/$_profile"
+  local _mac_profile=$(<chrome/build/mac-arm.pgo.txt)
+  [[ $_mac_profile =~ ^chrome-mac-arm-[A-Za-z0-9._-]+\.profdata$ ]]
+  curl -fsSL --retry 3 -o "chrome/build/pgo_profiles/$_mac_profile" \
+    "https://storage.googleapis.com/chromium-optimization-profiles/pgo_profiles/$_mac_profile"
+  local _linux_total _mac_total _w_linux=1 _w_mac=1
+  _linux_total=$(llvm-profdata show --detailed-summary "chrome/build/pgo_profiles/$_profile" | awk '/^Total count:/ { print $3 }')
+  _mac_total=$(llvm-profdata show --detailed-summary "chrome/build/pgo_profiles/$_mac_profile" | awk '/^Total count:/ { print $3 }')
+  [[ $_linux_total =~ ^[1-9][0-9]*$ && $_mac_total =~ ^[1-9][0-9]*$ ]]
+  if (( _mac_total > _linux_total )); then
+    _w_linux=$(( (_mac_total + _linux_total / 2) / _linux_total ))
+    if (( _w_linux > 100 )); then _w_linux=100; fi
+  else
+    _w_mac=$(( (_linux_total + _mac_total / 2) / _mac_total ))
+    if (( _w_mac > 100 )); then _w_mac=100; fi
+  fi
+  llvm-profdata merge \
+    -weighted-input="$_w_linux,chrome/build/pgo_profiles/$_profile" \
+    -weighted-input="$_w_mac,chrome/build/pgo_profiles/$_mac_profile" \
+    -o chrome/build/pgo_profiles/chrome-linux-arm64-merged.profdata
+  rm -f "chrome/build/pgo_profiles/$_mac_profile"
+
+  # Upstream Omarchy patches (stable 159 + verified Graphite/Canvas2D/color PRs)
   patch -Np1 -i ../use-oauth2-client-switches-as-default.patch
   patch -Np1 -i ../chromium-153-hermetic-python.patch
   patch -Np1 -i ../chromium-155-use-system-esbuild.patch
@@ -208,7 +250,12 @@ prepare() {
   patch -Np1 -i ../chromium-158-skia-graphite-apple-vulkan-ssbo.patch
   patch -Np1 -i ../chromium-158-linux-graphite-dawn-output-device.patch
   patch -Np1 -i ../chromium-158-linux-graphite-dawn-vulkan-interop-and-perf.patch
-  patch -Np1 -i ../chromium-159-linux-xb30-external-sampler.patch
+  patch -Np1 -i ../chromium-159-dawn-dmabuf-optional-storage-binding.patch
+  patch -Np1 -i ../chromium-159-linux-egl-bt709-hint.patch
+  patch -Np1 -i ../chromium-159-linux-mappable-si-canvas2d.patch
+  patch -Np1 -i ../chromium-159-paint-op-reader-word-volatile-copy.patch
+  patch -Np1 -i ../chromium-159-ozone-dawn-shared-texture-cache.patch
+  patch -Np1 -i ../chromium-159-skia-graphite-arm64-pgo.patch
   patch -Np1 -i ../disable-google-api-warning.patch
 
   # Native aarch64 system-toolchain compatibility patches
@@ -310,7 +357,7 @@ _gn_gen() {
     'is_cfi=false'
     'use_thin_lto=false'
     'concurrent_links=1'
-    'chrome_pgo_phase=0'
+    'chrome_pgo_phase=2'
     'clang_base_path="/usr"'
     'clang_use_chrome_plugins=false'
     'clang_use_default_sample_profile=false'

@@ -1,0 +1,45 @@
+From: Lucas Goossen <lucas.goossen@hey.com>
+Subject: [PATCH] skia: apply merged ARM64 Graphite PGO profile to skia_graphite_private
+
+When chrome_pgo_phase == 2 on Linux arm64, feed the merged linux + mac-arm
+PGO profile (chrome-linux-arm64-merged.profdata, generated in prepare())
+directly to skia_graphite_private while keeping Linux PGO on the rest of
+the browser.
+
+Signed-off-by: Lucas Goossen <lucas.goossen@hey.com>
+---
+diff --git a/skia/BUILD.gn b/skia/BUILD.gn
+--- a/skia/BUILD.gn
++++ b/skia/BUILD.gn
+@@ -6,6 +6,7 @@
+ import("//build/buildflag_header.gni")
+ import("//build/config/avx512.gni")
+ import("//build/config/compiler/compiler.gni")
++import("//build/config/compiler/pgo/pgo.gni")
+ import("//build/config/features.gni")
+ import("//build/config/freetype/freetype.gni")
+ import("//build/config/rust.gni")
+@@ -975,6 +976,23 @@
+                        [ "//build/config/compiler/pgo:default_pgo_flags" ]) !=
+         []) {
+       configs -= [ "//build/config/compiler/pgo:default_pgo_flags" ]
++      if (target_cpu == "arm64" && chrome_pgo_phase == 2 && is_clang) {
++        if (!defined(inputs)) {
++          inputs = []
++        }
++        inputs += [ "//chrome/build/pgo_profiles/chrome-linux-arm64-merged.profdata" ]
++        if (!defined(cflags)) {
++          cflags = []
++        }
++        cflags += [
++          "-fprofile-use=" + rebase_path(
++              "//chrome/build/pgo_profiles/chrome-linux-arm64-merged.profdata",
++              root_build_dir),
++          "-Wno-profile-instr-unprofiled",
++          "-Wno-profile-instr-out-of-date",
++          "-Wno-backend-plugin",
++        ]
++      }
+     }
+ 
+     configs -= [ "//build/config/compiler:chromium_code" ]
